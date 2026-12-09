@@ -86,6 +86,7 @@ fun NovaApp(viewModel: NovaViewModel) {
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val preferencesLoaded by viewModel.preferencesLoaded.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val messages by viewModel.chatMessages.collectAsStateWithLifecycle()
     val memories by viewModel.memories.collectAsStateWithLifecycle()
@@ -211,6 +212,7 @@ fun NovaApp(viewModel: NovaViewModel) {
                 ) {
                     composable(NovaRoutes.SPLASH) {
                         SplashScreen(
+                            readyToProceed = preferencesLoaded,
                             onFinished = {
                                 val next = when {
                                     !preferences.onboardingCompleted -> NovaRoutes.ONBOARDING
@@ -346,7 +348,8 @@ fun NovaApp(viewModel: NovaViewModel) {
                             onAddMemory = viewModel::addMemory,
                             onUpdateMemory = viewModel::updateMemory,
                             onDeleteMemory = viewModel::deleteMemory,
-                            onClearAllMemories = viewModel::clearAllMemories
+                            onClearAllMemories = viewModel::clearAllMemories,
+                            onNavigateBack = { navController.popBackStack() }
                         )
                     }
 
@@ -365,7 +368,8 @@ fun NovaApp(viewModel: NovaViewModel) {
                             onOpenPermissionsScreen = { navController.navigate(NovaRoutes.PERMISSIONS) },
                             onOpenBatterySettings = { viewModel.permissionManager.openBatterySettings() },
                             onOpenAppSettings = { viewModel.permissionManager.openAppSettings() },
-                            onClearChat = viewModel::clearChatHistory
+                            onClearChat = viewModel::clearChatHistory,
+                            onNavigateBack = { navController.popBackStack() }
                         )
                     }
                 }

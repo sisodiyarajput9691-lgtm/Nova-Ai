@@ -86,6 +86,9 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
         scope = viewModelScope
     )
 
+    private val _preferencesLoaded = MutableStateFlow(false)
+    val preferencesLoaded: StateFlow<Boolean> = _preferencesLoaded.asStateFlow()
+
     val preferences: StateFlow<NovaPreferences> = storageManager.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, NovaPreferences())
 
@@ -146,7 +149,8 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            preferences.collect { prefs ->
+            storageManager.preferencesFlow.collect { prefs ->
+                _preferencesLoaded.value = true
                 voiceConversationManager.updatePreferences(
                     languageMode = prefs.languageMode,
                     speechRate = prefs.speechRate,

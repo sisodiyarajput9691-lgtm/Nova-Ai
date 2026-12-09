@@ -77,11 +77,14 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun SplashScreen(
+    readyToProceed: Boolean = true,
     onFinished: () -> Unit
 ) {
-    LaunchedEffect(Unit) {
-        delay(1100L)
-        onFinished()
+    LaunchedEffect(readyToProceed) {
+        if (readyToProceed) {
+            delay(1000L)
+            onFinished()
+        }
     }
 
     Box(

@@ -35,7 +35,7 @@ class ReminderReceiver : BroadcastReceiver() {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_nova_notification)
             .setContentTitle(title)
             .setContentText(notes.ifBlank { "Scheduled reminder from Nova AI" })
             .setPriority(NotificationCompat.PRIORITY_HIGH)

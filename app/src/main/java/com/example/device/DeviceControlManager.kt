@@ -196,13 +196,22 @@ class DeviceControlManager(private val context: Context) {
             normalized.contains("battery") ->
                 Settings.ACTION_BATTERY_SAVER_SETTINGS to "Battery Settings"
             normalized.contains("notification") ->
-                Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS to "Notification Settings"
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    Settings.ACTION_APP_NOTIFICATION_SETTINGS to "Notification Settings"
+                } else {
+                    Settings.ACTION_SETTINGS to "Notification Settings"
+                }
             normalized.contains("accessibility") ->
                 Settings.ACTION_ACCESSIBILITY_SETTINGS to "Accessibility Settings"
             else -> Settings.ACTION_SETTINGS to "Android Settings"
         }
 
-        val intent = Intent(action).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        val intent = Intent(action).apply {
+            if (action == Settings.ACTION_APP_NOTIFICATION_SETTINGS && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            }
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
         val resolved = intent.resolveActivity(context.packageManager)
         val finalIntent = if (resolved != null) {
             intent
@@ -265,12 +274,35 @@ class DeviceControlManager(private val context: Context) {
     }
 
     fun openUrl(rawUrl: String): ExecutionResult {
-        val safeUrl = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
-            rawUrl
-        } else {
-            "https://$rawUrl"
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) {
+            return ExecutionResult(
+                status = ActionVerificationStatus.FAILED,
+                message = "No URL was provided."
+            )
         }
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
+        val lower = trimmed.lowercase(Locale.ROOT)
+        val blockedSchemes = listOf("javascript:", "file:", "content:", "intent:", "data:")
+        if (blockedSchemes.any { lower.startsWith(it) }) {
+            return ExecutionResult(
+                status = ActionVerificationStatus.UNSUPPORTED,
+                message = "Blocked unsafe URL scheme for your security."
+            )
+        }
+        val safeUrl = if (lower.startsWith("http://") || lower.startsWith("https://")) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
+        val parsed = Uri.parse(safeUrl)
+        val scheme = parsed.scheme?.lowercase(Locale.ROOT)
+        if ((scheme != "http" && scheme != "https") || parsed.host.isNullOrBlank()) {
+            return ExecutionResult(
+                status = ActionVerificationStatus.FAILED,
+                message = "Invalid web URL: $rawUrl"
+            )
+        }
+        val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return runCatching {
