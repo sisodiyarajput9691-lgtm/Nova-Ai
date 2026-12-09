@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Nova AI</string>
+    <string name="nova_tagline">Personal Android AI Agent</string>
+    <string name="accessibility_service_description">Optional Nova AI Screen Reader. Only when you explicitly turn this on, Nova AI can read visible text on your current screen when you ask it to summarize or inspect what is shown. Nova never reads passwords, OTP fields, or runs hidden background recording.</string>
+    <string name="reminder_channel_name">Nova Reminders</string>
+    <string name="reminder_channel_description">Scheduled personal reminders created with Nova AI</string>
+</resources>

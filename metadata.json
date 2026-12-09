@@ -1,0 +1,6 @@
+{
+  "name": "Nova AI",
+  "description": "Personal Android AI assistant with Hindi, English, and Hinglish two-way voice conversation, verified Android device control, task planning, screen understanding, and private on-device memory and reminders.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

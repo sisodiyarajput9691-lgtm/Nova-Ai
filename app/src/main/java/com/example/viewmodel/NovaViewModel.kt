@@ -1,0 +1,712 @@
+package com.example.viewmodel
+
+import android.app.Application
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.ai.AIEngine
+import com.example.ai.FirebaseAIEngine
+import com.example.ai.LanguageDetector
+import com.example.ai.SensitiveActionRequest
+import com.example.ai.StepExecutionState
+import com.example.ai.SuggestedMemory
+import com.example.ai.TaskPlan
+import com.example.ai.TaskPlanner
+import com.example.automation.AutomationManager
+import com.example.automation.ScreenSnapshot
+import com.example.automation.ScreenUnderstandingManager
+import com.example.data.local.ActionVerificationStatus
+import com.example.data.local.AiModelTier
+import com.example.data.local.ChatMessageEntity
+import com.example.data.local.LanguageMode
+import com.example.data.local.MemoryCategory
+import com.example.data.local.MemoryEntity
+import com.example.data.local.NoteEntity
+import com.example.data.local.NovaDatabase
+import com.example.data.local.NovaPreferences
+import com.example.data.local.RecurrenceType
+import com.example.data.local.ReminderEntity
+import com.example.data.local.SecureStorageManager
+import com.example.data.local.TaskLogEntity
+import com.example.device.DeviceControlManager
+import com.example.device.DeviceTelemetry
+import com.example.device.InstalledAppInfo
+import com.example.device.PermissionManager
+import com.example.device.PermissionSnapshot
+import com.example.memory.MemoryManager
+import com.example.reminders.ReminderManager
+import com.example.voice.SpeechRecognitionManager
+import com.example.voice.TextToSpeechManager
+import com.example.voice.TtsVoiceOption
+import com.example.voice.VoiceConversationManager
+import com.example.voice.VoiceUiState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private const val TAG = "NovaViewModel"
+
+class NovaViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val database = NovaDatabase.getInstance(application)
+    private val chatDao = database.chatMessageDao()
+    private val taskLogDao = database.taskLogDao()
+
+    val storageManager = SecureStorageManager(application)
+    val permissionManager = PermissionManager(application)
+    val deviceControlManager = DeviceControlManager(application)
+    val memoryManager = MemoryManager(database.memoryDao())
+    val reminderManager = ReminderManager(application, database.reminderDao(), database.noteDao())
+
+    private val aiEngine: AIEngine = FirebaseAIEngine()
+    val screenUnderstandingManager = ScreenUnderstandingManager(application, aiEngine)
+    val automationManager = AutomationManager(
+        deviceControlManager = deviceControlManager,
+        permissionManager = permissionManager,
+        screenUnderstandingManager = screenUnderstandingManager,
+        reminderManager = reminderManager,
+        memoryManager = memoryManager,
+        taskLogDao = taskLogDao
+    )
+
+    private val speechRecognitionManager = SpeechRecognitionManager(application)
+    private val textToSpeechManager = TextToSpeechManager(application)
+    val voiceConversationManager = VoiceConversationManager(
+        speechRecognitionManager = speechRecognitionManager,
+        textToSpeechManager = textToSpeechManager,
+        scope = viewModelScope
+    )
+
+    val preferences: StateFlow<NovaPreferences> = storageManager.preferencesFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, NovaPreferences())
+
+    val chatMessages: StateFlow<List<ChatMessageEntity>> = chatDao.observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val memories: StateFlow<List<MemoryEntity>> = memoryManager.memoriesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val reminders: StateFlow<List<ReminderEntity>> = reminderManager.remindersFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val notes: StateFlow<List<NoteEntity>> = reminderManager.notesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val taskLogs: StateFlow<List<TaskLogEntity>> = taskLogDao.observeRecent()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val voiceState: StateFlow<VoiceUiState> = voiceConversationManager.state
+    val availableVoices: StateFlow<List<TtsVoiceOption>> = voiceConversationManager.availableVoices
+    val screenSnapshot: StateFlow<ScreenSnapshot?> = screenUnderstandingManager.latestAccessibilitySnapshot
+    val isAccessibilityConnected: StateFlow<Boolean> = screenUnderstandingManager.isAccessibilityConnected
+
+    private val _permissions = MutableStateFlow(permissionManager.getSnapshot())
+    val permissions: StateFlow<PermissionSnapshot> = _permissions.asStateFlow()
+
+    private val _telemetry = MutableStateFlow(deviceControlManager.getDeviceTelemetry())
+    val telemetry: StateFlow<DeviceTelemetry> = _telemetry.asStateFlow()
+
+    private val _installedApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
+    val installedApps: StateFlow<List<InstalledAppInfo>> = _installedApps.asStateFlow()
+
+    private val _activeTaskPlan = MutableStateFlow<TaskPlan?>(null)
+    val activeTaskPlan: StateFlow<TaskPlan?> = _activeTaskPlan.asStateFlow()
+
+    private val _pendingSensitiveAction = MutableStateFlow<SensitiveActionRequest?>(null)
+    val pendingSensitiveAction: StateFlow<SensitiveActionRequest?> = _pendingSensitiveAction.asStateFlow()
+
+    private val _pendingSuggestedMemory = MutableStateFlow<SuggestedMemory?>(null)
+    val pendingSuggestedMemory: StateFlow<SuggestedMemory?> = _pendingSuggestedMemory.asStateFlow()
+
+    private val _aiBusyStatus = MutableStateFlow<String?>(null)
+    val aiBusyStatus: StateFlow<String?> = _aiBusyStatus.asStateFlow()
+
+    private val _aiErrorBanner = MutableStateFlow<String?>(null)
+    val aiErrorBanner: StateFlow<String?> = _aiErrorBanner.asStateFlow()
+
+    private val _screenAnalysisResult = MutableStateFlow<String?>(null)
+    val screenAnalysisResult: StateFlow<String?> = _screenAnalysisResult.asStateFlow()
+
+    private val _activeContextApp = MutableStateFlow<String?>(null)
+    val activeContextApp: StateFlow<String?> = _activeContextApp.asStateFlow()
+
+    private val _toastMessage = MutableStateFlow<String?>(null)
+    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    private var activeCommandJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            preferences.collect { prefs ->
+                voiceConversationManager.updatePreferences(
+                    languageMode = prefs.languageMode,
+                    speechRate = prefs.speechRate,
+                    preferredVoiceName = prefs.preferredVoiceName,
+                    muted = prefs.voiceOutputMuted,
+                    continuousEnabled = prefs.continuousConversation
+                )
+            }
+        }
+        refreshDeviceAndPermissions()
+        loadInstalledApps()
+    }
+
+    fun refreshDeviceAndPermissions() {
+        _permissions.value = permissionManager.getSnapshot()
+        _telemetry.value = deviceControlManager.getDeviceTelemetry()
+    }
+
+    fun loadInstalledApps() {
+        viewModelScope.launch {
+            val apps = withContext(Dispatchers.IO) {
+                deviceControlManager.getLaunchableApps()
+            }
+            _installedApps.value = apps
+        }
+    }
+
+    fun consumeToast() {
+        _toastMessage.value = null
+    }
+
+    fun clearErrorBanner() {
+        _aiErrorBanner.value = null
+    }
+
+    fun startVoiceConversation() {
+        refreshDeviceAndPermissions()
+        if (!_permissions.value.microphoneGranted) {
+            voiceConversationManager.reportError("Microphone permission is not granted. Enable Microphone to talk with NOVA.")
+            return
+        }
+        voiceConversationManager.startListening { recognizedText ->
+            submitCommand(recognizedText, speakReply = true)
+        }
+    }
+
+    fun stopVoiceListening() = voiceConversationManager.stopListening()
+    fun interruptVoiceSpeaking() = voiceConversationManager.interruptSpeaking()
+    fun stopAllVoice() = voiceConversationManager.stopAll()
+
+    fun toggleMute() {
+        viewModelScope.launch {
+            storageManager.setVoiceOutputMuted(!preferences.value.voiceOutputMuted)
+        }
+    }
+
+    fun toggleContinuousConversation() {
+        viewModelScope.launch {
+            storageManager.setContinuousConversation(!preferences.value.continuousConversation)
+        }
+    }
+
+    fun submitCommand(rawText: String, speakReply: Boolean = false) {
+        val trimmed = rawText.trim()
+        if (trimmed.isEmpty()) return
+
+        activeCommandJob?.cancel()
+        _aiErrorBanner.value = null
+
+        activeCommandJob = viewModelScope.launch {
+            val prefs = preferences.value
+            val detectedLang = LanguageDetector.detect(trimmed, prefs.languageMode)
+            refreshDeviceAndPermissions()
+            val online = _telemetry.value.isOnline
+
+            if (speakReply) {
+                voiceConversationManager.markProcessing(trimmed)
+            }
+            _aiBusyStatus.value = if (online) "NOVA Brain reasoning..." else "Offline router analyzing..."
+
+            chatDao.insert(
+                ChatMessageEntity(
+                    role = "user",
+                    content = trimmed,
+                    detectedLanguage = detectedLang.displayLabel
+                )
+            )
+
+            try {
+                val history = chatDao.getRecent(14).reversed()
+                val approvedMemories = memoryManager.getApprovedForPrompt(prefs.memoryConsentEnabled)
+                val screenSnippet = screenSnapshot.value?.extractedText
+
+                val brainResponse = aiEngine.processCommand(
+                    userText = trimmed,
+                    preferredLanguage = prefs.languageMode,
+                    modelTier = prefs.aiModelTier,
+                    recentHistory = history,
+                    memories = approvedMemories,
+                    activeContextApp = _activeContextApp.value,
+                    screenContextSnippet = screenSnippet,
+                    isOnline = online,
+                    onStatusUpdate = { status -> _aiBusyStatus.value = status }
+                )
+
+                if (!brainResponse.contextApp.isNullOrBlank()) {
+                    _activeContextApp.value = brainResponse.contextApp
+                }
+                if (brainResponse.suggestedMemory != null && prefs.memoryConsentEnabled) {
+                    _pendingSuggestedMemory.value = brainResponse.suggestedMemory
+                }
+
+                val plan = TaskPlanner.buildPlan(
+                    command = trimmed,
+                    language = brainResponse.detectedLanguage,
+                    actions = brainResponse.actions,
+                    activeContextApp = brainResponse.contextApp ?: _activeContextApp.value
+                )
+
+                if (plan.steps.isNotEmpty()) {
+                    _activeTaskPlan.value = plan
+                    val executionSummary = executeTaskPlanSteps(
+                        initialPlan = plan,
+                        languageMode = prefs.languageMode,
+                        modelTier = prefs.aiModelTier,
+                        isOnline = online
+                    )
+                    val combinedReply = buildString {
+                        append(brainResponse.replyText)
+                        if (executionSummary.extractedDetails.isNotBlank()) {
+                            append("\n\n")
+                            append(executionSummary.extractedDetails)
+                        }
+                    }
+                    chatDao.insert(
+                        ChatMessageEntity(
+                            role = "assistant",
+                            content = combinedReply,
+                            detectedLanguage = brainResponse.detectedLanguage.displayLabel,
+                            actionSummary = executionSummary.summaryLine,
+                            verificationStatus = executionSummary.primaryStatus.name
+                        )
+                    )
+                    if (speakReply) {
+                        voiceConversationManager.speakResponse(
+                            replyText = combinedReply,
+                            detectedLanguage = brainResponse.detectedLanguage,
+                            autoContinueAfterSpeaking = _pendingSensitiveAction.value == null
+                        )
+                    }
+                } else {
+                    chatDao.insert(
+                        ChatMessageEntity(
+                            role = "assistant",
+                            content = brainResponse.replyText,
+                            detectedLanguage = brainResponse.detectedLanguage.displayLabel,
+                            actionSummary = if (brainResponse.usedOfflineFallback) "Offline Mode" else brainResponse.modelUsed,
+                            verificationStatus = ActionVerificationStatus.COMPLETED.name
+                        )
+                    )
+                    if (speakReply) {
+                        voiceConversationManager.speakResponse(
+                            replyText = brainResponse.replyText,
+                            detectedLanguage = brainResponse.detectedLanguage
+                        )
+                    }
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "NOVA AI inference timed out", e)
+                val msg = "NOVA AI timed out waiting for a response. Please check your connection and try again."
+                _aiErrorBanner.value = msg
+                chatDao.insert(
+                    ChatMessageEntity(
+                        role = "assistant",
+                        content = msg,
+                        verificationStatus = ActionVerificationStatus.FAILED.name,
+                        actionSummary = "Timeout"
+                    )
+                )
+                if (speakReply) voiceConversationManager.reportError(msg)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "NOVA AI command failed", e)
+                val msg = e.localizedMessage ?: "NOVA AI encountered an unexpected error."
+                _aiErrorBanner.value = msg
+                chatDao.insert(
+                    ChatMessageEntity(
+                        role = "assistant",
+                        content = "I could not reach Gemini AI right now: $msg",
+                        verificationStatus = ActionVerificationStatus.FAILED.name,
+                        actionSummary = "AI Error"
+                    )
+                )
+                if (speakReply) voiceConversationManager.reportError(msg)
+            } finally {
+                _aiBusyStatus.value = null
+            }
+        }
+    }
+
+    private data class PlanRunSummary(
+        val summaryLine: String,
+        val primaryStatus: ActionVerificationStatus,
+        val extractedDetails: String
+    )
+
+    private suspend fun executeTaskPlanSteps(
+        initialPlan: TaskPlan,
+        languageMode: LanguageMode,
+        modelTier: AiModelTier,
+        isOnline: Boolean,
+        startIndex: Int = 0,
+        confirmedIndex: Int = -1
+    ): PlanRunSummary {
+        var currentPlan = initialPlan
+        val details = mutableListOf<String>()
+        val extracted = mutableListOf<String>()
+        var primaryStatus = ActionVerificationStatus.COMPLETED
+
+        for (index in startIndex until currentPlan.steps.size) {
+            if (_activeTaskPlan.value?.isCancelled == true) {
+                break
+            }
+            val step = currentPlan.steps[index]
+            val userConfirmed = (index == confirmedIndex)
+
+            if (step.action.isSensitive && !userConfirmed) {
+                val updatedSteps = currentPlan.steps.toMutableList()
+                updatedSteps[index] = step.copy(
+                    state = StepExecutionState.REQUIRES_CONFIRMATION,
+                    detail = step.action.sensitivityReason
+                )
+                currentPlan = currentPlan.copy(steps = updatedSteps)
+                _activeTaskPlan.value = currentPlan
+                _pendingSensitiveAction.value = SensitiveActionRequest(
+                    planId = currentPlan.id,
+                    stepIndex = index,
+                    action = step.action,
+                    summary = "${step.action.title}: ${step.action.sensitivityReason}"
+                )
+                primaryStatus = ActionVerificationStatus.REQUIRES_CONFIRMATION
+                details += "${step.action.title}: Awaiting your confirmation"
+                break
+            }
+
+            // Mark Running
+            val runningSteps = currentPlan.steps.toMutableList()
+            runningSteps[index] = step.copy(state = StepExecutionState.RUNNING, detail = "Executing...")
+            currentPlan = currentPlan.copy(steps = runningSteps)
+            _activeTaskPlan.value = currentPlan
+
+            val result = automationManager.executeAction(
+                action = step.action,
+                languageMode = languageMode,
+                modelTier = modelTier,
+                isOnline = isOnline,
+                userConfirmedSensitive = userConfirmed
+            )
+
+            val mappedState = when (result.status) {
+                ActionVerificationStatus.COMPLETED -> StepExecutionState.COMPLETED
+                ActionVerificationStatus.ATTEMPTED -> StepExecutionState.ATTEMPTED
+                ActionVerificationStatus.AWAITING_PERMISSION -> StepExecutionState.AWAITING_PERMISSION
+                ActionVerificationStatus.REQUIRES_CONFIRMATION -> StepExecutionState.REQUIRES_CONFIRMATION
+                ActionVerificationStatus.UNSUPPORTED -> StepExecutionState.UNSUPPORTED
+                ActionVerificationStatus.FAILED -> StepExecutionState.FAILED
+            }
+
+            val completedSteps = currentPlan.steps.toMutableList()
+            completedSteps[index] = step.copy(state = mappedState, detail = result.message)
+            currentPlan = currentPlan.copy(steps = completedSteps)
+            _activeTaskPlan.value = currentPlan
+
+            primaryStatus = result.status
+            details += "${step.action.title}: ${result.message}"
+            if (!result.extractedData.isNullOrBlank()) {
+                extracted += result.extractedData
+            }
+
+            // Safety recovery: halt remaining steps if a step failed or awaits permission
+            if (result.status == ActionVerificationStatus.FAILED ||
+                result.status == ActionVerificationStatus.AWAITING_PERMISSION
+            ) {
+                break
+            }
+        }
+
+        return PlanRunSummary(
+            summaryLine = details.joinToString(" | "),
+            primaryStatus = primaryStatus,
+            extractedDetails = extracted.joinToString("\n\n")
+        )
+    }
+
+    fun confirmSensitiveAction() {
+        val pending = _pendingSensitiveAction.value ?: return
+        val plan = _activeTaskPlan.value ?: return
+        _pendingSensitiveAction.value = null
+
+        viewModelScope.launch {
+            val prefs = preferences.value
+            val summary = executeTaskPlanSteps(
+                initialPlan = plan,
+                languageMode = prefs.languageMode,
+                modelTier = prefs.aiModelTier,
+                isOnline = _telemetry.value.isOnline,
+                startIndex = pending.stepIndex,
+                confirmedIndex = pending.stepIndex
+            )
+            chatDao.insert(
+                ChatMessageEntity(
+                    role = "assistant",
+                    content = "Confirmed action result: ${summary.summaryLine}",
+                    actionSummary = summary.summaryLine,
+                    verificationStatus = summary.primaryStatus.name
+                )
+            )
+        }
+    }
+
+    fun cancelSensitiveAction() {
+        val pending = _pendingSensitiveAction.value ?: return
+        val plan = _activeTaskPlan.value
+        _pendingSensitiveAction.value = null
+        if (plan != null && pending.stepIndex in plan.steps.indices) {
+            val updated = plan.steps.toMutableList()
+            updated[pending.stepIndex] = updated[pending.stepIndex].copy(
+                state = StepExecutionState.CANCELLED,
+                detail = "Cancelled by user."
+            )
+            _activeTaskPlan.value = plan.copy(steps = updated, isCancelled = true)
+        }
+        viewModelScope.launch {
+            chatDao.insert(
+                ChatMessageEntity(
+                    role = "assistant",
+                    content = "Cancelled \"${pending.action.title}\" as requested. No sensitive action was performed.",
+                    verificationStatus = ActionVerificationStatus.COMPLETED.name,
+                    actionSummary = "Safely Cancelled"
+                )
+            )
+        }
+    }
+
+    fun stopActiveTask() {
+        activeCommandJob?.cancel()
+        _aiBusyStatus.value = null
+        _pendingSensitiveAction.value = null
+        val plan = _activeTaskPlan.value ?: return
+        val cancelledSteps = plan.steps.map { step ->
+            if (step.state == StepExecutionState.PENDING || step.state == StepExecutionState.RUNNING) {
+                step.copy(state = StepExecutionState.CANCELLED, detail = "Stopped by user.")
+            } else step
+        }
+        _activeTaskPlan.value = plan.copy(steps = cancelledSteps, isCancelled = true)
+        _toastMessage.value = "Active task stopped."
+    }
+
+    fun retryActiveTask() {
+        val plan = _activeTaskPlan.value ?: return
+        submitCommand(plan.userCommand, speakReply = false)
+    }
+
+    fun approveSuggestedMemory() {
+        val suggestion = _pendingSuggestedMemory.value ?: return
+        _pendingSuggestedMemory.value = null
+        viewModelScope.launch {
+            memoryManager.saveMemory(suggestion.category, suggestion.title, suggestion.content)
+            _toastMessage.value = "Saved to Personal Memory."
+        }
+    }
+
+    fun dismissSuggestedMemory() {
+        _pendingSuggestedMemory.value = null
+    }
+
+    fun analyzeScreenshot(uri: Uri, question: String) {
+        viewModelScope.launch {
+            refreshDeviceAndPermissions()
+            if (!_telemetry.value.isOnline) {
+                _screenAnalysisResult.value = "Internet connection is required for Gemini Vision screenshot OCR & summarization."
+                return@launch
+            }
+            _aiBusyStatus.value = "Analyzing screenshot with Gemini Vision..."
+            val prefs = preferences.value
+            val result = screenUnderstandingManager.analyzeScreenshotUri(
+                uri = uri,
+                userQuestion = question,
+                languageMode = prefs.languageMode,
+                modelTier = prefs.aiModelTier
+            )
+            _aiBusyStatus.value = null
+            result.fold(
+                onSuccess = { text ->
+                    _screenAnalysisResult.value = text
+                    chatDao.insert(
+                        ChatMessageEntity(
+                            role = "assistant",
+                            content = text,
+                            actionSummary = "Screenshot Vision OCR",
+                            verificationStatus = ActionVerificationStatus.COMPLETED.name
+                        )
+                    )
+                },
+                onFailure = { err ->
+                    val msg = err.localizedMessage ?: "Screenshot analysis failed."
+                    _screenAnalysisResult.value = "Error: $msg"
+                    _aiErrorBanner.value = msg
+                }
+            )
+        }
+    }
+
+    fun summarizeAuthorizedLiveScreen(question: String = "Summarize what is shown on the current screen.") {
+        viewModelScope.launch {
+            refreshDeviceAndPermissions()
+            _aiBusyStatus.value = "Reading authorized screen text..."
+            val prefs = preferences.value
+            val result = screenUnderstandingManager.summarizeCurrentAuthorizedScreen(
+                userQuestion = question,
+                languageMode = prefs.languageMode,
+                modelTier = prefs.aiModelTier,
+                isOnline = _telemetry.value.isOnline
+            )
+            _aiBusyStatus.value = null
+            result.fold(
+                onSuccess = { summary -> _screenAnalysisResult.value = summary },
+                onFailure = { err -> _screenAnalysisResult.value = err.localizedMessage ?: "No screen snapshot available." }
+            )
+        }
+    }
+
+    fun clearScreenCapture() {
+        screenUnderstandingManager.clearCapturedScreen()
+        _screenAnalysisResult.value = null
+    }
+
+    fun launchInstalledApp(app: InstalledAppInfo) {
+        val result = deviceControlManager.launchAppByPackage(app.packageName, app.label)
+        _activeContextApp.value = app.label
+        _toastMessage.value = result.message
+    }
+
+    fun openDeviceSettings(target: String) {
+        val result = deviceControlManager.openSettingsPage(target)
+        _activeContextApp.value = "Settings"
+        _toastMessage.value = result.message
+    }
+
+    fun createReminder(title: String, notes: String, triggerMillis: Long, recurrence: RecurrenceType) {
+        viewModelScope.launch {
+            val res = reminderManager.createReminder(title, notes, triggerMillis, recurrence)
+            _toastMessage.value = res.message
+        }
+    }
+
+    fun updateReminder(reminder: ReminderEntity) {
+        viewModelScope.launch {
+            reminderManager.updateReminder(reminder)
+            _toastMessage.value = "Reminder updated."
+        }
+    }
+
+    fun toggleReminderCompleted(reminder: ReminderEntity) {
+        viewModelScope.launch { reminderManager.toggleCompleted(reminder) }
+    }
+
+    fun deleteReminder(id: Long) {
+        viewModelScope.launch {
+            reminderManager.deleteReminder(id)
+            _toastMessage.value = "Reminder deleted."
+        }
+    }
+
+    fun triggerSystemAlarm(hour: Int, minute: Int, label: String) {
+        val res = deviceControlManager.setSystemAlarm(hour, minute, label)
+        _toastMessage.value = res.message
+    }
+
+    fun saveNote(title: String, body: String) {
+        viewModelScope.launch {
+            reminderManager.saveNote(title, body)
+            _toastMessage.value = "Note saved locally."
+        }
+    }
+
+    fun deleteNote(id: Long) {
+        viewModelScope.launch {
+            reminderManager.deleteNote(id)
+            _toastMessage.value = "Note deleted."
+        }
+    }
+
+    fun addMemory(category: MemoryCategory, title: String, content: String) {
+        viewModelScope.launch {
+            memoryManager.saveMemory(category, title, content)
+            _toastMessage.value = "Memory saved."
+        }
+    }
+
+    fun updateMemory(memory: MemoryEntity) {
+        viewModelScope.launch {
+            memoryManager.updateMemory(memory)
+            _toastMessage.value = "Memory updated."
+        }
+    }
+
+    fun deleteMemory(id: Long) {
+        viewModelScope.launch {
+            memoryManager.deleteMemory(id)
+            _toastMessage.value = "Memory removed."
+        }
+    }
+
+    fun clearAllMemories() {
+        viewModelScope.launch {
+            memoryManager.clearAllMemories()
+            _toastMessage.value = "All personal memory cleared."
+        }
+    }
+
+    fun clearChatHistory() {
+        viewModelScope.launch {
+            chatDao.clearAll()
+            _activeContextApp.value = null
+            _toastMessage.value = "Conversation history cleared."
+        }
+    }
+
+    fun setLanguageMode(mode: LanguageMode) {
+        viewModelScope.launch { storageManager.setLanguageMode(mode) }
+    }
+
+    fun setAiModelTier(tier: AiModelTier) {
+        viewModelScope.launch { storageManager.setAiModelTier(tier) }
+    }
+
+    fun setSpeechRate(rate: Float) {
+        viewModelScope.launch { storageManager.setSpeechRate(rate) }
+    }
+
+    fun setPreferredVoice(name: String) {
+        viewModelScope.launch { storageManager.setPreferredVoiceName(name) }
+    }
+
+    fun setMemoryConsent(enabled: Boolean) {
+        viewModelScope.launch { storageManager.setMemoryConsentEnabled(enabled) }
+    }
+
+    fun completeOnboarding() {
+        viewModelScope.launch { storageManager.setOnboardingCompleted(true) }
+    }
+
+    fun completePermissionsReview() {
+        viewModelScope.launch { storageManager.setPermissionsReviewed(true) }
+    }
+
+    override fun onCleared() {
+        voiceConversationManager.release()
+        super.onCleared()
+    }
+}
