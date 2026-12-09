@@ -1,5 +1,6 @@
 package com.example.ai
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import com.example.data.local.AiModelTier
@@ -75,7 +76,19 @@ interface AIEngine {
     ): String
 }
 
-class FirebaseAIEngine : AIEngine {
+class FirebaseNotConfiguredException(message: String) : IllegalStateException(message)
+
+class FirebaseAIEngine(private val context: Context) : AIEngine {
+
+    private fun ensureFirebaseReady() {
+        val status = FirebaseInitDiagnostics.inspect(context)
+        if (!status.isInitialized) {
+            throw FirebaseNotConfiguredException(
+                "Firebase AI Logic is not initialized in this APK (${status.detail}). " +
+                    "Ensure app/google-services.json for ${context.packageName} is included when building the APK."
+            )
+        }
+    }
 
     private val systemPromptText = """
         You are NOVA AI, a real, honest, intelligent personal Android AI assistant running natively on Android 15.
@@ -258,6 +271,8 @@ class FirebaseAIEngine : AIEngine {
             return TaskPlanner.planOffline(userText, localDetected, activeContextApp)
         }
 
+        ensureFirebaseReady()
+
         val prompt = buildContextPrompt(
             userText = userText,
             preferredLanguage = preferredLanguage,
@@ -298,6 +313,7 @@ class FirebaseAIEngine : AIEngine {
         preferredLanguage: LanguageMode,
         modelTier: AiModelTier
     ): String {
+        ensureFirebaseReady()
         val langHint = when (preferredLanguage) {
             LanguageMode.HINDI -> "Respond in clear Hindi."
             LanguageMode.HINGLISH -> "Respond in natural Hinglish."
@@ -331,6 +347,7 @@ class FirebaseAIEngine : AIEngine {
         preferredLanguage: LanguageMode,
         modelTier: AiModelTier
     ): String {
+        ensureFirebaseReady()
         val langHint = when (preferredLanguage) {
             LanguageMode.HINDI -> "Reply in Hindi."
             LanguageMode.HINGLISH -> "Reply in Hinglish."

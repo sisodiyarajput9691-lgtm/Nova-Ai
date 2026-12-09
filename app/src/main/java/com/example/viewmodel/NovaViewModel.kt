@@ -7,6 +7,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AIEngine
 import com.example.ai.FirebaseAIEngine
+import com.example.ai.FirebaseInitDiagnostics
+import com.example.ai.FirebaseNotConfiguredException
+import com.example.ai.FirebaseStatus
 import com.example.ai.LanguageDetector
 import com.example.ai.SensitiveActionRequest
 import com.example.ai.StepExecutionState
@@ -67,7 +70,7 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
     val memoryManager = MemoryManager(database.memoryDao())
     val reminderManager = ReminderManager(application, database.reminderDao(), database.noteDao())
 
-    private val aiEngine: AIEngine = FirebaseAIEngine()
+    private val aiEngine: AIEngine = FirebaseAIEngine(application)
     val screenUnderstandingManager = ScreenUnderstandingManager(application, aiEngine)
     val automationManager = AutomationManager(
         deviceControlManager = deviceControlManager,
@@ -114,6 +117,9 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _permissions = MutableStateFlow(permissionManager.getSnapshot())
     val permissions: StateFlow<PermissionSnapshot> = _permissions.asStateFlow()
+
+    private val _firebaseStatus = MutableStateFlow(FirebaseInitDiagnostics.inspect(application))
+    val firebaseStatus: StateFlow<FirebaseStatus> = _firebaseStatus.asStateFlow()
 
     private val _telemetry = MutableStateFlow(deviceControlManager.getDeviceTelemetry())
     val telemetry: StateFlow<DeviceTelemetry> = _telemetry.asStateFlow()
@@ -167,6 +173,7 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshDeviceAndPermissions() {
         _permissions.value = permissionManager.getSnapshot()
         _telemetry.value = deviceControlManager.getDeviceTelemetry()
+        _firebaseStatus.value = FirebaseInitDiagnostics.inspect(getApplication())
     }
 
     fun loadInstalledApps() {
@@ -316,6 +323,64 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
                             replyText = brainResponse.replyText,
                             detectedLanguage = brainResponse.detectedLanguage
                         )
+                    }
+                }
+            } catch (e: FirebaseNotConfiguredException) {
+                Log.e(TAG, "Firebase not configured in APK build", e)
+                val configMsg = e.localizedMessage
+                    ?: "Firebase is not initialized in this build (missing app/google-services.json)."
+                _aiErrorBanner.value = configMsg
+                // Still execute local offline device controls so Voice & basic commands work without crashing
+                val fallbackResponse = TaskPlanner.planOffline(trimmed, detectedLang, _activeContextApp.value)
+                if (!fallbackResponse.contextApp.isNullOrBlank()) {
+                    _activeContextApp.value = fallbackResponse.contextApp
+                }
+                val fallbackPlan = TaskPlanner.buildPlan(
+                    command = trimmed,
+                    language = fallbackResponse.detectedLanguage,
+                    actions = fallbackResponse.actions,
+                    activeContextApp = fallbackResponse.contextApp ?: _activeContextApp.value
+                )
+                val replyText = if (fallbackPlan.steps.isNotEmpty()) {
+                    _activeTaskPlan.value = fallbackPlan
+                    val summary = executeTaskPlanSteps(
+                        initialPlan = fallbackPlan,
+                        languageMode = prefs.languageMode,
+                        modelTier = prefs.aiModelTier,
+                        isOnline = false
+                    )
+                    buildString {
+                        append(fallbackResponse.replyText)
+                        if (summary.extractedDetails.isNotBlank()) {
+                            append("\n\n")
+                            append(summary.extractedDetails)
+                        }
+                    }
+                } else {
+                    configMsg
+                }
+                chatDao.insert(
+                    ChatMessageEntity(
+                        role = "assistant",
+                        content = replyText,
+                        detectedLanguage = detectedLang.displayLabel,
+                        verificationStatus = if (fallbackPlan.steps.isNotEmpty()) {
+                            ActionVerificationStatus.ATTEMPTED.name
+                        } else {
+                            ActionVerificationStatus.FAILED.name
+                        },
+                        actionSummary = "Firebase Config Missing (Local Fallback)"
+                    )
+                )
+                if (speakReply) {
+                    if (fallbackPlan.steps.isNotEmpty()) {
+                        voiceConversationManager.speakResponse(
+                            replyText = replyText,
+                            detectedLanguage = detectedLang,
+                            autoContinueAfterSpeaking = false
+                        )
+                    } else {
+                        voiceConversationManager.reportError(configMsg)
                     }
                 }
             } catch (e: TimeoutCancellationException) {

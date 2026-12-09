@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.ai.FirebaseStatus
 import com.example.data.local.AiModelTier
 import com.example.data.local.LanguageMode
 import com.example.data.local.NovaPreferences
@@ -53,6 +54,7 @@ fun SettingsScreen(
     preferences: NovaPreferences,
     telemetry: DeviceTelemetry,
     permissions: PermissionSnapshot,
+    firebaseStatus: FirebaseStatus,
     availableVoices: List<TtsVoiceOption>,
     onSelectLanguage: (LanguageMode) -> Unit,
     onSelectAiModel: (AiModelTier) -> Unit,
@@ -260,6 +262,10 @@ fun SettingsScreen(
                 DiagnosticRow("Storage", String.format(Locale.US, "%.1f GB free / %.1f GB", telemetry.availableStorageGb, telemetry.totalStorageGb))
                 DiagnosticRow("Network", telemetry.networkStatus)
                 DiagnosticRow("App Version", telemetry.appVersion)
+                DiagnosticRow(
+                    "Firebase AI Logic",
+                    if (firebaseStatus.isInitialized) firebaseStatus.detail else "Not Initialized — ${firebaseStatus.detail}"
+                )
                 DiagnosticRow("Mic Permission", if (permissions.microphoneGranted) "Granted" else "Not Granted")
                 DiagnosticRow("Notifications", if (permissions.notificationsGranted) "Granted" else "Not Granted")
                 DiagnosticRow("Accessibility", if (permissions.accessibilityEnabled) "Enabled by User" else "Off (Optional)")
