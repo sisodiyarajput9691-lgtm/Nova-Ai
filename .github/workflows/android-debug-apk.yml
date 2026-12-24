@@ -93,7 +93,8 @@ jobs:
             --bpe-model app/src/main/assets/kws/bpe.model \
             --tokens app/src/main/assets/kws/tokens.txt \
             --output app/src/main/assets/kws/keywords.txt \
-            --template-output app/src/main/assets/kws/keywords_template.txt
+            --template-output app/src/main/assets/kws/keywords_template.txt \
+            --empty-output app/src/main/assets/kws/keywords_empty.txt
           cat app/src/main/assets/kws/keywords.txt
 
       - name: Smoke-test KWS model decoding on CPU (prevents /downsample/Reshape_1 regression)
@@ -111,19 +112,19 @@ jobs:
               joiner=f"{d}/joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
               num_threads=1,
               max_active_paths=4,
-              keywords_file=f"{d}/keywords.txt",
-              keywords_score=1.8,
-              keywords_threshold=0.25,
+              keywords_file=f"{d}/keywords_empty.txt",
+              keywords_score=2.5,
+              keywords_threshold=0.15,
               num_trailing_blanks=1,
               provider="cpu",
           )
-          # Test both default keywords.txt and dynamic template syntax used by WakeWordEngine
+          # Test empty base file + dynamic template syntax used by WakeWordEngine
           raw = open(f"{d}/keywords_template.txt", encoding="utf-8").read().splitlines()
           dynamic = "/".join(
-              f"{ln.split('|',1)[0].strip()} :1.80 #0.25 {ln.split('|',1)[1].strip()}"
+              f"{ln.split('|',1)[0].strip()} :{2.50 if ln.endswith('@HEY_NEHA') else 2.25:.2f} #{0.15 if ln.endswith('@HEY_NEHA') else 0.22:.2f} {ln.split('|',1)[1].strip()}"
               for ln in raw if "|@" in ln
           )
-          for label, stream in [("default", kws.create_stream()), ("dynamic", kws.create_stream(dynamic))]:
+          for label, stream in [("empty_base", kws.create_stream()), ("dynamic", kws.create_stream(dynamic))]:
               for _ in range(25):  # 2.5s @ 100ms chunks (1600 samples @ 16kHz)
                   chunk = np.zeros(1600, dtype=np.float32)
                   stream.accept_waveform(16000, chunk)
@@ -159,6 +160,7 @@ jobs:
           fi
           unzip -l "$APK_PATH" | grep -q "assets/kws/keywords.txt"
           unzip -l "$APK_PATH" | grep -q "assets/kws/keywords_template.txt"
+          unzip -l "$APK_PATH" | grep -q "assets/kws/keywords_empty.txt"
           unzip -l "$APK_PATH" | grep -q "lib/arm64-v8a/libsherpa-onnx-jni.so"
           AAPT2="$(find "$ANDROID_HOME/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)"
           if [ -n "$AAPT2" ]; then

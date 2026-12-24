@@ -28,16 +28,20 @@ class NehaCoreUnitTest {
     fun `dual wake phrase template applies independent thresholds to Hey Neha and Neha`() {
         val template = """
             ▁HE Y ▁NE HA|@HEY_NEHA
+            ▁HE ▁K NE E HA|@HEY_NEHA
             ▁NE HA|@NEHA
+            ▁N I HA|@NEHA
         """.trimIndent()
         val formatted = WakeWordEngine.formatKeywordsTemplate(
             templateText = template,
-            heyNehaThreshold = 0.24f,
-            nehaThreshold = 0.35f,
-            boostScore = 1.80f,
+            heyNehaThreshold = 0.15f,
+            nehaThreshold = 0.22f,
+            boostScore = 2.50f,
         )
-        assertTrue(formatted.contains("▁HE Y ▁NE HA :1.80 #0.24 @HEY_NEHA"))
-        assertTrue(formatted.contains("▁NE HA :1.55 #0.35 @NEHA"))
+        assertTrue(formatted.contains("▁HE Y ▁NE HA :2.50 #0.15 @HEY_NEHA"))
+        assertTrue(formatted.contains("▁HE ▁K NE E HA :2.50 #0.15 @HEY_NEHA"))
+        assertTrue(formatted.contains("▁NE HA :2.25 #0.22 @NEHA"))
+        assertTrue(formatted.contains("▁N I HA :2.25 #0.22 @NEHA"))
         assertTrue(formatted.contains("/"))
     }
 

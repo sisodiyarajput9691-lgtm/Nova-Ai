@@ -14,23 +14,35 @@ except ImportError as exc:
 # Default per-phrase thresholds give standalone "Neha" a stricter threshold to reduce false wakes.
 WAKE_PHRASES = [
     # (phrase, default_boost, default_threshold, label)
-    ("HEY NEHA", 2.10, 0.20, "HEY_NEHA"),
-    ("HEY NEEHA", 2.10, 0.20, "HEY_NEHA"),
-    ("HEY NAYHA", 2.10, 0.20, "HEY_NEHA"),
-    ("HEY NEYA", 2.00, 0.22, "HEY_NEHA"),
-    ("HEY NAYA", 2.00, 0.22, "HEY_NEHA"),
-    ("HEY NIYA", 1.95, 0.22, "HEY_NEHA"),
-    ("HEY NIA", 1.90, 0.24, "HEY_NEHA"),
-    ("HAY NEHA", 2.00, 0.22, "HEY_NEHA"),
-    ("HI NEHA", 2.00, 0.22, "HEY_NEHA"),
+    # Includes empirically verified GigaSpeech BPE decodes for Indian-English & Hindi voices
+    # (e.g. "Hey Neha" -> "HE KNEEHA", "Neha" -> "NIHA" / "NAYHA").
+    ("HEY NEHA", 2.50, 0.15, "HEY_NEHA"),
+    ("HEY NEEHA", 2.50, 0.15, "HEY_NEHA"),
+    ("HEY NAYHA", 2.50, 0.15, "HEY_NEHA"),
+    ("HEY NIHA", 2.50, 0.15, "HEY_NEHA"),
+    ("HEY KNEEHA", 2.50, 0.15, "HEY_NEHA"),
+    ("HEY NEYA", 2.40, 0.16, "HEY_NEHA"),
+    ("HEY NAYA", 2.40, 0.16, "HEY_NEHA"),
+    ("HEY NIYA", 2.35, 0.17, "HEY_NEHA"),
+    ("HEY NIA", 2.30, 0.18, "HEY_NEHA"),
+    ("HE NEHA", 2.50, 0.15, "HEY_NEHA"),
+    ("HE NEEHA", 2.50, 0.15, "HEY_NEHA"),
+    ("HE NIHA", 2.50, 0.15, "HEY_NEHA"),
+    ("HE KNEEHA", 2.50, 0.15, "HEY_NEHA"),
+    ("HAY NEHA", 2.40, 0.16, "HEY_NEHA"),
+    ("HI NEHA", 2.40, 0.16, "HEY_NEHA"),
+    ("HI NIHA", 2.40, 0.16, "HEY_NEHA"),
+    ("HI KNEEHA", 2.40, 0.16, "HEY_NEHA"),
     # Standalone "Neha"
-    ("NEHA", 1.85, 0.26, "NEHA"),
-    ("NEEHA", 1.85, 0.26, "NEHA"),
-    ("NAYHA", 1.85, 0.27, "NEHA"),
-    ("NEHAA", 1.80, 0.27, "NEHA"),
-    ("NEYA", 1.80, 0.28, "NEHA"),
-    ("NAYA", 1.80, 0.28, "NEHA"),
-    ("NIYA", 1.75, 0.29, "NEHA"),
+    ("NEHA", 2.25, 0.22, "NEHA"),
+    ("NEEHA", 2.25, 0.22, "NEHA"),
+    ("NAYHA", 2.25, 0.22, "NEHA"),
+    ("NIHA", 2.25, 0.22, "NEHA"),
+    ("KNEEHA", 2.25, 0.22, "NEHA"),
+    ("NEHAA", 2.20, 0.23, "NEHA"),
+    ("NEYA", 2.20, 0.23, "NEHA"),
+    ("NAYA", 2.20, 0.23, "NEHA"),
+    ("NIYA", 2.15, 0.24, "NEHA"),
 ]
 
 
@@ -49,6 +61,7 @@ def main() -> None:
     parser.add_argument("--tokens", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--template-output", type=Path, required=True)
+    parser.add_argument("--empty-output", type=Path, required=False)
     args = parser.parse_args()
 
     valid_tokens = load_tokens(args.tokens)
@@ -90,6 +103,11 @@ def main() -> None:
 
     args.output.write_text("\n".join(default_lines) + "\n", encoding="utf-8")
     args.template_output.write_text("\n".join(template_lines) + "\n", encoding="utf-8")
+    if args.empty_output is not None:
+        # 1-byte newline ensures Android AAsset_getBuffer stays non-null while
+        # adding zero keyword nodes so dynamic slider thresholds are never overwritten.
+        args.empty_output.write_text("\n", encoding="utf-8")
+        print(f"Wrote 1-byte empty base keywords file to {args.empty_output}")
     print(f"Wrote {len(default_lines)} verified dual-phrase entries to {args.output} and {args.template_output}")
 
 

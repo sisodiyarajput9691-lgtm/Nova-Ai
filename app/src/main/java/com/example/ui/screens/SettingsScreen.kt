@@ -339,7 +339,7 @@ fun SettingsScreen(
                     value = boostSlider,
                     onValueChange = { boostSlider = it },
                     onValueChangeFinished = { onWakeSensitivityChange(heyNehaSlider, nehaSlider, boostSlider) },
-                    valueRange = 1.0f..2.6f,
+                    valueRange = 1.0f..2.8f,
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),

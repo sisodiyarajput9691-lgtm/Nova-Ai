@@ -64,6 +64,7 @@ class WakeWordRemoteClient(
     private val lock = Any()
     private val requestIds = AtomicInteger(1)
     private val inFlight = AtomicBoolean(false)
+    private val inFlightRequestId = AtomicInteger(-1)
     private val circuitBreaker = KwsCrashCircuitBreaker()
 
     @Volatile
@@ -97,7 +98,10 @@ class WakeWordRemoteClient(
                 }
 
                 WakeWordProcessService.MSG_FRAME_RESULT -> {
-                    inFlight.set(false)
+                    val reqId = msg.data.getInt(WakeWordProcessService.KEY_REQUEST_ID, -1)
+                    if (reqId == inFlightRequestId.get() || reqId < 0) {
+                        inFlight.set(false)
+                    }
                     val tag = msg.data.getString(WakeWordProcessService.KEY_RAW_TAG).orEmpty()
                     val phrase = msg.data.getString(WakeWordProcessService.KEY_DISPLAY_PHRASE).orEmpty()
                     if (tag.isNotBlank()) {
@@ -111,7 +115,10 @@ class WakeWordRemoteClient(
                 }
 
                 WakeWordProcessService.MSG_ERROR -> {
-                    inFlight.set(false)
+                    val reqId = msg.data.getInt(WakeWordProcessService.KEY_REQUEST_ID, -1)
+                    if (reqId == inFlightRequestId.get() || reqId < 0) {
+                        inFlight.set(false)
+                    }
                     val err = msg.data.getString(WakeWordProcessService.KEY_ERROR).orEmpty()
                     NehaAssistantState.log("WakeWord", "Isolated KWS decode error: $err")
                 }
@@ -219,11 +226,13 @@ class WakeWordRemoteClient(
             return null
         }
 
+        val reqId = requestIds.getAndIncrement()
+        inFlightRequestId.set(reqId)
         val copy = buffer.copyOf(minOf(count, buffer.size))
         val msg = Message.obtain(null, WakeWordProcessService.MSG_FEED_PCM).apply {
             replyTo = replyMessenger
             data = Bundle().apply {
-                putInt(WakeWordProcessService.KEY_REQUEST_ID, requestIds.getAndIncrement())
+                putInt(WakeWordProcessService.KEY_REQUEST_ID, reqId)
                 putShortArray(WakeWordProcessService.KEY_PCM, copy)
                 putInt(WakeWordProcessService.KEY_COUNT, copy.size)
             }

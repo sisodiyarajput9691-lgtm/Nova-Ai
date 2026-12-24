@@ -30,6 +30,10 @@ class WakeWordEngine(private val context: Context) {
     private var lastNehaThreshold: Float = -1f
     private var lastBoostScore: Float = -1f
     private var lastTriggerMs: Long = 0L
+    private var usingEmptyBaseFile: Boolean = false
+    private var activePhraseCount: Int = 0
+    private var framesSinceHeartbeat: Int = 0
+    private var peakSinceHeartbeat: Float = 0f
 
     @Synchronized
     fun ensureInitialized(
@@ -56,25 +60,23 @@ class WakeWordEngine(private val context: Context) {
         val existingSpotter = spotter
         if (existingSpotter != null) {
             return try {
-                val dynamicKeywords = buildDynamicKeywordsFromTemplate(hTh, nTh, boost)
-                val newStream = if (dynamicKeywords.isNotBlank()) {
-                    runCatching { existingSpotter.createStream(dynamicKeywords) }.getOrNull()
-                        ?: existingSpotter.createStream("")
-                } else {
-                    existingSpotter.createStream("")
-                }
+                val (dynamicKeywords, phraseCount) = buildDynamicKeywordsFromTemplate(hTh, nTh, boost)
+                val newStream = createStreamSafely(existingSpotter, dynamicKeywords)
                 val oldStream = stream
                 stream = newStream
                 runCatching { oldStream?.release() }
                 lastHeyNehaThreshold = hTh
                 lastNehaThreshold = nTh
                 lastBoostScore = boost
+                activePhraseCount = phraseCount
+                framesSinceHeartbeat = 0
+                peakSinceHeartbeat = 0f
                 Log.i(
                     "Neha/WakeWord",
                     String.format(
                         Locale.US,
-                        "KWS stream updated in-place (Hey Neha th=%.2f, Neha th=%.2f, boost=%.2f)",
-                        hTh, nTh, boost,
+                        "KWS stream updated in-place (Hey Neha th=%.2f, Neha th=%.2f, boost=%.2f, phrases=%d, emptyBase=%s)",
+                        hTh, nTh, boost, phraseCount, usingEmptyBaseFile,
                     )
                 )
                 true
@@ -105,33 +107,42 @@ class WakeWordEngine(private val context: Context) {
                 debug = false,
             )
 
+            // Use an empty base keywords file so ContextGraph::Build never appends default
+            // keywords after createStream(dynamicKeywords) and overwrites user thresholds.
+            val hasEmptyBase = assetExists("$MODEL_DIR/$EMPTY_KEYWORDS_FILE")
+            val baseKeywordsPath = if (hasEmptyBase) {
+                "$MODEL_DIR/$EMPTY_KEYWORDS_FILE"
+            } else {
+                "$MODEL_DIR/keywords.txt"
+            }
+
             val config = KeywordSpotterConfig(
                 featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
                 modelConfig = modelConfig,
                 maxActivePaths = 4,
-                keywordsFile = "$MODEL_DIR/keywords.txt",
+                keywordsFile = baseKeywordsPath,
                 keywordsScore = boost,
                 keywordsThreshold = hTh,
                 numTrailingBlanks = 1,
             )
 
             val kws = KeywordSpotter(assetManager = context.assets, config = config)
-            val dynamicKeywords = buildDynamicKeywordsFromTemplate(hTh, nTh, boost)
-            val activeStream = if (dynamicKeywords.isNotBlank()) {
-                runCatching { kws.createStream(dynamicKeywords) }.getOrNull() ?: kws.createStream("")
-            } else {
-                kws.createStream("")
-            }
+            val (dynamicKeywords, phraseCount) = buildDynamicKeywordsFromTemplate(hTh, nTh, boost)
+            val activeStream = createStreamSafely(kws, dynamicKeywords)
 
             spotter = kws
             stream = activeStream
+            usingEmptyBaseFile = hasEmptyBase
+            activePhraseCount = phraseCount
             lastHeyNehaThreshold = hTh
             lastNehaThreshold = nTh
             lastBoostScore = boost
+            framesSinceHeartbeat = 0
+            peakSinceHeartbeat = 0f
             val msg = String.format(
                 Locale.US,
-                "Dual KWS ready (Hey Neha th=%.2f, Neha th=%.2f, boost=%.2f)",
-                hTh, nTh, boost,
+                "Dual KWS ready (Hey Neha th=%.2f, Neha th=%.2f, boost=%.2f, phrases=%d, emptyBase=%s)",
+                hTh, nTh, boost, phraseCount, hasEmptyBase,
             )
             Log.i("Neha/WakeWord", msg)
             NehaAssistantState.log("WakeWord", msg)
@@ -143,17 +154,40 @@ class WakeWordEngine(private val context: Context) {
         }
     }
 
+    private fun createStreamSafely(kws: KeywordSpotter, dynamicKeywords: String): OnlineStream {
+        if (dynamicKeywords.isNotBlank()) {
+            val dynamicStream = runCatching { kws.createStream(dynamicKeywords) }
+                .onFailure {
+                    Log.w("Neha/WakeWord", "Dynamic createStream failed; falling back to base file: ${it.message}")
+                }
+                .getOrNull()
+            if (dynamicStream != null) {
+                return dynamicStream
+            }
+            Log.w("Neha/WakeWord", "Dynamic createStream returned null; falling back to base file")
+        }
+        return kws.createStream("")
+    }
+
+    private fun assetExists(path: String): Boolean {
+        return runCatching {
+            context.assets.open(path).use { true }
+        }.getOrDefault(false)
+    }
+
     private fun buildDynamicKeywordsFromTemplate(
         heyNehaThreshold: Float,
         nehaThreshold: Float,
         boostScore: Float,
-    ): String {
+    ): Pair<String, Int> {
         return runCatching {
             val raw = context.assets.open("$MODEL_DIR/keywords_template.txt")
                 .bufferedReader()
                 .use { it.readText() }
-            formatKeywordsTemplate(raw, heyNehaThreshold, nehaThreshold, boostScore)
-        }.getOrDefault("")
+            val formatted = formatKeywordsTemplate(raw, heyNehaThreshold, nehaThreshold, boostScore)
+            val count = if (formatted.isBlank()) 0 else formatted.count { it == '/' } + 1
+            formatted to count
+        }.getOrDefault("" to 0)
     }
 
     @Synchronized
@@ -164,6 +198,26 @@ class WakeWordEngine(private val context: Context) {
 
         return try {
             val samples = FloatArray(count) { buffer[it] / 32768.0f }
+            val framePeak = NehaAudioEngine.computeRmsLevel(buffer, count)
+            if (framePeak > peakSinceHeartbeat) {
+                peakSinceHeartbeat = framePeak
+            }
+            framesSinceHeartbeat += 1
+            if (framesSinceHeartbeat >= HEARTBEAT_FRAMES) {
+                Log.i(
+                    "Neha/WakeWord",
+                    String.format(
+                        Locale.US,
+                        "KWS heartbeat: frames=%d, peak=%.2f, heyTh=%.2f, nehaTh=%.2f, boost=%.2f, phrases=%d, emptyBase=%s",
+                        framesSinceHeartbeat, peakSinceHeartbeat,
+                        lastHeyNehaThreshold, lastNehaThreshold, lastBoostScore,
+                        activePhraseCount, usingEmptyBaseFile,
+                    )
+                )
+                framesSinceHeartbeat = 0
+                peakSinceHeartbeat = 0f
+            }
+
             s.acceptWaveform(samples, 16000)
 
             while (kws.isReady(s)) {
@@ -176,7 +230,10 @@ class WakeWordEngine(private val context: Context) {
                         lastTriggerMs = now
                         val tag = result.keyword.trim()
                         val display = if (tag.equals("HEY_NEHA", ignoreCase = true)) "Hey Neha" else "Neha"
-                        Log.i("Neha/WakeWord", "DETECTED wake phrase: $display (tag=$tag)")
+                        Log.i(
+                            "Neha/WakeWord",
+                            "DETECTED wake phrase: $display (tag=$tag, tokens=${result.tokens.joinToString(" ")})"
+                        )
                         return WakeDetection(rawTag = tag, displayPhrase = display)
                     }
                 }
@@ -206,7 +263,9 @@ class WakeWordEngine(private val context: Context) {
 
     companion object {
         private const val MODEL_DIR = "kws"
+        private const val EMPTY_KEYWORDS_FILE = "keywords_empty.txt"
         private const val COOLDOWN_MS = 1600L
+        private const val HEARTBEAT_FRAMES = 100 // ~10s at 100ms chunks
 
         /**
          * Pure helper (unit-testable) that injects independent sensitivity thresholds
