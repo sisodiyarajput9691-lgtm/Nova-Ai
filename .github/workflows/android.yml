@@ -107,7 +107,6 @@ jobs:
               keywords_threshold=0.25,
               num_trailing_blanks=1,
               provider="cpu",
-              model_type="zipformer2",
           )
           raw = open(f"{d}/keywords_template.txt", encoding="utf-8").read().splitlines()
           dynamic = "/".join(
