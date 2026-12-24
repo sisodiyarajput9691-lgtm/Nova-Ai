@@ -785,10 +785,6 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { storageManager.setPermissionsReviewed(true) }
     }
 
-    fun completePermissionsReview() {
-        viewModelScope.launch { storageManager.setPermissionsReviewed(true) }
-    }
-
     // Unified NEHA Foreground Service & Dual Wake-Word Controls
     fun startNehaStandby() {
         refreshDeviceAndPermissions()

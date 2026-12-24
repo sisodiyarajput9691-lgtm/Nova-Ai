@@ -103,8 +103,9 @@ class GeminiLiveManager(
                 systemInstruction = content { text(systemPrompt) },
             )
 
-            val resumption = if (resume && !resumptionHandle.isNullOrBlank()) {
-                SessionResumptionConfig(resumptionHandle)
+            val currentHandle = resumptionHandle
+            val resumption = if (resume && !currentHandle.isNullOrBlank()) {
+                SessionResumptionConfig(currentHandle)
             } else {
                 null
             }
