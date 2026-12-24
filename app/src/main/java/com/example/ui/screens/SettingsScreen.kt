@@ -52,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -537,7 +538,12 @@ fun SettingsScreen(
                 }
                 DiagnosticRow("Direct Gemini API", apiSummary)
                 DiagnosticRow("Default Dialer Role", if (permissions.defaultDialerHeld) "Held (InCallService)" else "Not Default")
-                DiagnosticRow("Accessibility", if (permissions.accessibilityEnabled) "Enabled" else "Off")
+                val a11yStatus = when {
+                    permissions.accessibilityEnabled -> "Connected"
+                    permissions.accessibilityQuarantined -> "Enabled (Not Bound / Stopped)"
+                    else -> "Off"
+                }
+                DiagnosticRow("Accessibility", a11yStatus)
                 DiagnosticRow("Notification Access", if (permissions.notificationListenerEnabled) "Enabled" else "Off")
                 DiagnosticRow("Foreground Service", if (permissions.foregroundServiceRunning) "Running" else "Stopped")
                 DiagnosticRow("Wake triggers", "${nehaState.wakeCount} (last: ${nehaState.lastWakePhrase ?: "none"})")
@@ -546,6 +552,19 @@ fun SettingsScreen(
                     Text("RECENT LOGS", style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
                     Text(
                         text = nehaState.logs.takeLast(12).joinToString("\n") { "[${it.timestamp}] ${it.tag}: ${it.message}" },
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                val ctx = LocalContext.current
+                val crashLog = remember(nehaState.logs.size) {
+                    com.example.neha.NehaCrashLogger.readPersistedCrashLog(ctx, maxChars = 1400)
+                }
+                if (crashLog.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("CRASH / EXIT LOG", style = MaterialTheme.typography.labelSmall, color = SignalAmber)
+                    Text(
+                        text = crashLog,
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

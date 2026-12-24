@@ -31,6 +31,7 @@ data class PermissionSnapshot(
     val notificationsGranted: Boolean = true,
     val exactAlarmGranted: Boolean = true,
     val accessibilityEnabled: Boolean = false,
+    val accessibilityQuarantined: Boolean = false,
     val defaultDialerHeld: Boolean = false,
     val notificationListenerEnabled: Boolean = false,
     val dndAccessGranted: Boolean = false,
@@ -78,13 +79,17 @@ class PermissionManager(private val context: Context) {
             SecureKeyStore(context).hasApiKey()
         }.getOrDefault(false)
 
+        val a11yBound = isAccessibilityServiceEnabled()
+        val a11yQuarantined = !a11yBound && isAccessibilityEnabledInSettings()
+
         return PermissionSnapshot(
             microphoneGranted = mic,
             contactsGranted = contacts,
             phonePermissionsGranted = phoneBase && answerCalls,
             notificationsGranted = notif,
             exactAlarmGranted = exactAlarm,
-            accessibilityEnabled = isAccessibilityServiceEnabled(),
+            accessibilityEnabled = a11yBound,
+            accessibilityQuarantined = a11yQuarantined,
             defaultDialerHeld = isDefaultDialer(),
             notificationListenerEnabled = isNotificationListenerEnabled(),
             dndAccessGranted = dnd,
@@ -104,6 +109,20 @@ class PermissionManager(private val context: Context) {
             enabledServices.any { info ->
                 val si = info.resolveInfo?.serviceInfo
                 si != null && si.packageName == context.packageName && si.name == targetClass
+            }
+        }.getOrDefault(false)
+    }
+
+    fun isAccessibilityEnabledInSettings(): Boolean {
+        return runCatching {
+            val raw = Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+            ).orEmpty()
+            val expected = ComponentName(context, NovaAccessibilityService::class.java).flattenToString()
+            val shortExpected = ComponentName(context, NovaAccessibilityService::class.java).flattenToShortString()
+            raw.split(':').any { entry ->
+                entry.equals(expected, ignoreCase = true) || entry.equals(shortExpected, ignoreCase = true)
             }
         }.getOrDefault(false)
     }

@@ -51,6 +51,25 @@ class NovaRobolectricTest {
     }
 
     @Test
+    fun `accessibility service is exported with bind permission and kws service is isolated`() {
+        val pm = context.packageManager
+        val a11yInfo = pm.getServiceInfo(
+            android.content.ComponentName(context, com.example.automation.NovaAccessibilityService::class.java),
+            android.content.pm.PackageManager.GET_META_DATA,
+        )
+        assertTrue(a11yInfo.exported)
+        assertEquals(android.Manifest.permission.BIND_ACCESSIBILITY_SERVICE, a11yInfo.permission)
+        assertTrue(a11yInfo.metaData.containsKey("android.accessibilityservice"))
+
+        val kwsInfo = pm.getServiceInfo(
+            android.content.ComponentName(context, com.example.neha.WakeWordProcessService::class.java),
+            0,
+        )
+        assertFalse(kwsInfo.exported)
+        assertTrue(kwsInfo.processName.endsWith(":kws"))
+    }
+
+    @Test
     fun `device control reads real telemetry and handles missing app honestly`() {
         val control = DeviceControlManager(context)
         val telemetry = control.getDeviceTelemetry()

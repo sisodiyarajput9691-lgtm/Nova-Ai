@@ -116,12 +116,19 @@
             </intent-filter>
         </activity>
 
-        <!-- Unified NEHA Offline Wake Word + Gemini Live Microphone Foreground Service -->
+        <!-- Unified NEHA Microphone Foreground Service (isolated from native KWS via :kws) -->
         <service
             android:name=".neha.NehaVoiceService"
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <!-- Isolated native Sherpa-ONNX wake-word process (prevents native crashes from killing Accessibility/UI) -->
+        <service
+            android:name=".neha.WakeWordProcessService"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":kws" />
 
         <!-- Native Android Telecom InCallService (Default Dialer role) -->
         <service
@@ -150,7 +157,7 @@
         <!-- Optional Opt-In Accessibility Service (class name preserved for upgrade compatibility) -->
         <service
             android:name=".automation.NovaAccessibilityService"
-            android:exported="false"
+            android:exported="true"
             android:label="@string/accessibility_service_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>

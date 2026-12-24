@@ -71,15 +71,15 @@ jobs:
           echo "Generating icons and verifying files:"
           ls -lh app/src/main/res/mipmap-xxxhdpi/ app/src/main/res/drawable-nodpi/ app/src/main/res/drawable/img_nova_icon_clean.png
 
-      - name: Download Sherpa-ONNX 2.0.4 AAR and KWS mobile model
+      - name: Download Sherpa-ONNX 2.0.4 AAR and KWS standard model (avoids mobile /downsample/Reshape_1 crash)
         run: |
           mkdir -p app/libs app/src/main/assets/kws /tmp/kws
           curl -fSL "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar" \
             -o app/libs/sherpa-onnx-2.0.4.aar
-          curl -fSL "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01-mobile.tar.bz2" \
+          curl -fSL "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2" \
             -o /tmp/kws/model.tar.bz2
           tar -xjf /tmp/kws/model.tar.bz2 -C /tmp/kws
-          SRC="/tmp/kws/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01-mobile"
+          SRC="/tmp/kws/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
           cp "$SRC/encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx" app/src/main/assets/kws/
           cp "$SRC/decoder-epoch-12-avg-2-chunk-16-left-64.onnx" app/src/main/assets/kws/
           cp "$SRC/joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx" app/src/main/assets/kws/
@@ -95,6 +95,44 @@ jobs:
             --output app/src/main/assets/kws/keywords.txt \
             --template-output app/src/main/assets/kws/keywords_template.txt
           cat app/src/main/assets/kws/keywords.txt
+
+      - name: Smoke-test KWS model decoding on CPU (prevents /downsample/Reshape_1 regression)
+        run: |
+          pip install --quiet sherpa-onnx==2.0.4 numpy
+          python3 - <<'PY'
+          import numpy as np
+          import sherpa_onnx
+
+          d = "app/src/main/assets/kws"
+          kws = sherpa_onnx.KeywordSpotter(
+              tokens=f"{d}/tokens.txt",
+              encoder=f"{d}/encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+              decoder=f"{d}/decoder-epoch-12-avg-2-chunk-16-left-64.onnx",
+              joiner=f"{d}/joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+              num_threads=1,
+              max_active_paths=4,
+              keywords_file=f"{d}/keywords.txt",
+              keywords_score=1.8,
+              keywords_threshold=0.25,
+              num_trailing_blanks=1,
+              provider="cpu",
+              model_type="zipformer2",
+          )
+          # Test both default keywords.txt and dynamic template syntax used by WakeWordEngine
+          raw = open(f"{d}/keywords_template.txt", encoding="utf-8").read().splitlines()
+          dynamic = "/".join(
+              f"{ln.split('|',1)[0].strip()} :1.80 #0.25 {ln.split('|',1)[1].strip()}"
+              for ln in raw if "|@" in ln
+          )
+          for label, stream in [("default", kws.create_stream()), ("dynamic", kws.create_stream(dynamic))]:
+              for _ in range(25):  # 2.5s @ 100ms chunks (1600 samples @ 16kHz)
+                  chunk = np.zeros(1600, dtype=np.float32)
+                  stream.accept_waveform(16000, chunk)
+                  while kws.is_ready(stream):
+                      kws.decode_stream(stream)
+                      _ = kws.get_result(stream)
+              print(f"KWS CPU smoke test PASSED ({label})")
+          PY
 
       - name: Accept Android SDK licenses
         run: |

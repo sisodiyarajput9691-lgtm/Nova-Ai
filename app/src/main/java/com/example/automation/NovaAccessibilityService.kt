@@ -2,12 +2,17 @@ package com.example.automation
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.Intent
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.example.neha.NehaAssistantState
+import com.example.neha.NehaCrashLogger
 import com.example.neha.NehaSafetyRules
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,33 +34,68 @@ data class ScreenSnapshot(
  */
 class NovaAccessibilityService : AccessibilityService() {
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var lastCaptureAtMs = 0L
+
     override fun onServiceConnected() {
-        super.onServiceConnected()
-        instance = this
-        _isServiceConnected.value = true
-        captureCurrentWindow()
-        NehaAssistantState.log("A11y", "NEHA Phone Control Accessibility connected")
+        try {
+            super.onServiceConnected()
+            instance = this
+            _isServiceConnected.value = true
+            NehaAssistantState.log("A11y", "NEHA Phone Control Accessibility connected")
+            mainHandler.post {
+                runCatching { captureCurrentWindow() }
+                    .onFailure { NehaCrashLogger.recordNonFatal(this, "A11y", "Initial capture failed", it) }
+            }
+        } catch (t: Throwable) {
+            NehaCrashLogger.recordNonFatal(this, "A11y", "onServiceConnected failed", t)
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        val pkg = event.packageName?.toString().orEmpty()
-        if (pkg.isNotBlank()) {
+        try {
+            val pkg = event.packageName?.toString().orEmpty()
+            if (pkg.isBlank() || pkg == packageName) return
             NehaAssistantState.setForegroundApp(pkg)
-            if (pkg != packageName) {
+
+            val now = System.currentTimeMillis()
+            val isWindowStateChange = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+            if (isWindowStateChange || now - lastCaptureAtMs >= CAPTURE_THROTTLE_MS) {
+                lastCaptureAtMs = now
                 captureCurrentWindow(pkg)
             }
+        } catch (t: Throwable) {
+            NehaCrashLogger.recordNonFatal(this, "A11y", "onAccessibilityEvent error", t)
         }
     }
 
     override fun onInterrupt() {
+        // onInterrupt signals temporary feedback interruption, NOT disconnection.
+        NehaAssistantState.log("A11y", "Accessibility feedback interrupted (service remains connected)")
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        mainHandler.removeCallbacksAndMessages(null)
+        if (instance === this) {
+            instance = null
+        }
         _isServiceConnected.value = false
+        clearSnapshot()
+        NehaAssistantState.log("A11y", "NEHA Phone Control Accessibility unbound")
+        return runCatching { super.onUnbind(intent) }.getOrDefault(false)
     }
 
     override fun onDestroy() {
-        if (instance === this) instance = null
+        mainHandler.removeCallbacksAndMessages(null)
+        if (instance === this) {
+            instance = null
+        }
         _isServiceConnected.value = false
-        super.onDestroy()
+        NehaAssistantState.log("A11y", "NEHA Phone Control Accessibility destroyed")
+        runCatching { super.onDestroy() }
     }
 
     fun foregroundPackage(): String? = runCatching {
@@ -65,7 +105,10 @@ class NovaAccessibilityService : AccessibilityService() {
     private fun captureCurrentWindow(eventPkg: String = "") {
         val root = runCatching { rootInActiveWindow }.getOrNull() ?: return
         val pkg = eventPkg.ifBlank { root.packageName?.toString().orEmpty() }
-        if (pkg == packageName) return
+        if (pkg == packageName) {
+            recycleQuietly(root)
+            return
+        }
 
         val lines = LinkedHashSet<String>()
         var count = 0
@@ -73,21 +116,32 @@ class NovaAccessibilityService : AccessibilityService() {
         fun traverse(node: AccessibilityNodeInfo?, depth: Int) {
             if (node == null || depth > 14 || count > 180) return
             count++
-            if (node.isPassword) return
+            if (runCatching { node.isPassword }.getOrDefault(true)) return
 
-            val text = node.text?.toString()?.trim().orEmpty()
-            val desc = node.contentDescription?.toString()?.trim().orEmpty()
+            val text = runCatching { node.text?.toString()?.trim().orEmpty() }.getOrDefault("")
+            val desc = runCatching { node.contentDescription?.toString()?.trim().orEmpty() }.getOrDefault("")
             if (text.isNotBlank() && text.length <= 300) {
                 lines.add(text)
             } else if (desc.isNotBlank() && desc.length <= 200) {
                 lines.add(desc)
             }
-            for (i in 0 until node.childCount) {
-                traverse(node.getChild(i), depth + 1)
+            val childCount = runCatching { node.childCount }.getOrDefault(0)
+            for (i in 0 until childCount) {
+                val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+                try {
+                    traverse(child, depth + 1)
+                } finally {
+                    recycleQuietly(child)
+                }
             }
         }
 
-        runCatching { traverse(root, 0) }
+        try {
+            runCatching { traverse(root, 0) }
+                .onFailure { NehaCrashLogger.recordNonFatal(this, "A11y", "Window traverse failed", it) }
+        } finally {
+            recycleQuietly(root)
+        }
         val combined = lines.joinToString("\n").take(4000)
         if (combined.isNotBlank()) {
             _latestSnapshot.value = ScreenSnapshot(
@@ -97,6 +151,12 @@ class NovaAccessibilityService : AccessibilityService() {
                 capturedAtMillis = System.currentTimeMillis(),
             )
         }
+    }
+
+    private fun recycleQuietly(node: AccessibilityNodeInfo?) {
+        if (node == null || Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return
+        @Suppress("DEPRECATION")
+        runCatching { node.recycle() }
     }
 
     fun describeInteractiveScreen(): String {
@@ -339,6 +399,8 @@ class NovaAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        private const val CAPTURE_THROTTLE_MS = 350L
+
         @Volatile
         var instance: NovaAccessibilityService? = null
             private set

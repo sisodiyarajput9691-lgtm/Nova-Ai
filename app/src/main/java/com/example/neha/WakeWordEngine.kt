@@ -60,7 +60,7 @@ class WakeWordEngine(private val context: Context) {
                     joiner = "$MODEL_DIR/joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
                 ),
                 tokens = "$MODEL_DIR/tokens.txt",
-                numThreads = 2,
+                numThreads = 1,
                 provider = "cpu",
                 modelType = "zipformer2",
                 debug = false,
@@ -101,7 +101,7 @@ class WakeWordEngine(private val context: Context) {
             )
             true
         } catch (e: Throwable) {
-            NehaAssistantState.log("WakeWord", "Failed to load KWS model: ${e.message}")
+            NehaCrashLogger.recordNonFatal(context, "WakeWord", "Failed to load KWS model", e)
             release()
             false
         }
@@ -126,24 +126,30 @@ class WakeWordEngine(private val context: Context) {
         val s = stream ?: return null
         if (count <= 0) return null
 
-        val samples = FloatArray(count) { buffer[it] / 32768.0f }
-        s.acceptWaveform(samples, 16000)
+        return try {
+            val samples = FloatArray(count) { buffer[it] / 32768.0f }
+            s.acceptWaveform(samples, 16000)
 
-        while (kws.isReady(s)) {
-            kws.decode(s)
-            val result = kws.getResult(s)
-            if (result.keyword.isNotBlank()) {
-                kws.reset(s)
-                val now = System.currentTimeMillis()
-                if (now - lastTriggerMs >= COOLDOWN_MS) {
-                    lastTriggerMs = now
-                    val tag = result.keyword.trim()
-                    val display = if (tag.equals("HEY_NEHA", ignoreCase = true)) "Hey Neha" else "Neha"
-                    return WakeDetection(rawTag = tag, displayPhrase = display)
+            while (kws.isReady(s)) {
+                kws.decode(s)
+                val result = kws.getResult(s)
+                if (result.keyword.isNotBlank()) {
+                    kws.reset(s)
+                    val now = System.currentTimeMillis()
+                    if (now - lastTriggerMs >= COOLDOWN_MS) {
+                        lastTriggerMs = now
+                        val tag = result.keyword.trim()
+                        val display = if (tag.equals("HEY_NEHA", ignoreCase = true)) "Hey Neha" else "Neha"
+                        return WakeDetection(rawTag = tag, displayPhrase = display)
+                    }
                 }
             }
+            null
+        } catch (t: Throwable) {
+            NehaCrashLogger.recordNonFatal(context, "WakeWord", "decode failed", t)
+            runCatching { kws.reset(s) }
+            null
         }
-        return null
     }
 
     @Synchronized

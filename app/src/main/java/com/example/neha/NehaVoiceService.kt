@@ -34,6 +34,7 @@ import com.example.telecom.CallController
 import com.example.telecom.ContactsHelper
 import com.example.telecom.NehaCallPhase
 import org.json.JSONObject
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -56,7 +57,17 @@ import java.util.Locale
  */
 class NehaVoiceService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val coroutineErrorHandler = CoroutineExceptionHandler { _, throwable ->
+        NehaCrashLogger.recordNonFatal(this, "VoiceService", "Uncaught coroutine exception", throwable)
+        if (!liveActive) {
+            NehaAssistantState.updatePhase(
+                NehaServicePhase.ATTENTION_REQUIRED,
+                "Voice task error: ${throwable.message ?: throwable.javaClass.simpleName}",
+            )
+        }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + coroutineErrorHandler)
 
     private lateinit var storage: SecureStorageManager
     private lateinit var database: NovaDatabase
@@ -64,7 +75,7 @@ class NehaVoiceService : Service() {
     private lateinit var volumeControl: VolumeControlManager
     private lateinit var reminderManager: ReminderManager
     private lateinit var audioEngine: NehaAudioEngine
-    private lateinit var wakeWordEngine: WakeWordEngine
+    private lateinit var wakeWordClient: WakeWordRemoteClient
     private lateinit var safetyGate: NehaSafetyGate
     private lateinit var liveManager: GeminiLiveManager
 
@@ -113,7 +124,9 @@ class NehaVoiceService : Service() {
         volumeControl = VolumeControlManager(this)
         reminderManager = ReminderManager(this, database.reminderDao(), database.noteDao())
         audioEngine = NehaAudioEngine(this)
-        wakeWordEngine = WakeWordEngine(this)
+        wakeWordClient = WakeWordRemoteClient(this) { reason, circuitTripped ->
+            handleIsolatedKwsFailure(reason, circuitTripped)
+        }
         safetyGate = NehaSafetyGate()
 
         liveManager = GeminiLiveManager(
@@ -185,7 +198,7 @@ class NehaVoiceService : Service() {
                 NehaAssistantState.setServiceFlags(standbyEnabled = true, paused = false)
                 acquireWakeLock()
                 if (!liveActive && !pausedForCall) {
-                    startOfflineWakeWord()
+                    startOfflineWakeWord(allowResetCircuit = true)
                 }
             }
 
@@ -208,7 +221,7 @@ class NehaVoiceService : Service() {
                 NehaAssistantState.setServiceFlags(standbyEnabled = true, paused = false)
                 acquireWakeLock()
                 if (!liveActive && !pausedForCall) {
-                    startOfflineWakeWord()
+                    startOfflineWakeWord(allowResetCircuit = true)
                 }
             }
 
@@ -317,7 +330,7 @@ class NehaVoiceService : Service() {
 
             ACTION_RELOAD_KWS -> {
                 if (standbyEnabled && !pausedByUser && !liveActive && !pausedForCall) {
-                    startOfflineWakeWord()
+                    startOfflineWakeWord(allowResetCircuit = true)
                 }
             }
         }
@@ -371,7 +384,32 @@ class NehaVoiceService : Service() {
         }
     }
 
-    private fun startOfflineWakeWord() {
+    private fun handleIsolatedKwsFailure(reason: String, circuitTripped: Boolean) {
+        wakeJob?.cancel()
+        wakeJob = null
+        audioEngine.stopMicrophone()
+        NehaAssistantState.setAudioLevel(0f)
+
+        if (circuitTripped) {
+            pausedByUser = true
+            NehaAssistantState.setServiceFlags(paused = true, micActive = false)
+            NehaAssistantState.updatePhase(
+                NehaServicePhase.ATTENTION_REQUIRED,
+                "Wake-word engine paused after repeated error. Accessibility & Talk Now remain active.",
+            )
+            updateNotification("Wake word paused • Tap Resume")
+        } else if (standbyEnabled && !pausedByUser && !pausedForCall && !liveActive) {
+            NehaAssistantState.log("WakeWord", "$reason — retrying once in isolated :kws process")
+            scope.launch {
+                delay(1500L)
+                if (standbyEnabled && !pausedByUser && !pausedForCall && !liveActive) {
+                    startOfflineWakeWord(allowResetCircuit = false)
+                }
+            }
+        }
+    }
+
+    private fun startOfflineWakeWord(allowResetCircuit: Boolean = false) {
         wakeJob?.cancel()
         preRollCaptureJob?.cancel()
         if (pausedByUser || pausedForCall) return
@@ -381,15 +419,16 @@ class NehaVoiceService : Service() {
 
         wakeJob = scope.launch {
             val prefs = currentPrefs
-            val ready = wakeWordEngine.ensureInitialized(
+            val ready = wakeWordClient.ensureInitialized(
                 heyNehaThreshold = prefs.heyNehaThreshold,
                 nehaThreshold = prefs.nehaThreshold,
                 boostScore = prefs.wakeBoostScore,
+                allowResetCircuit = allowResetCircuit,
             )
             if (!ready) {
                 NehaAssistantState.updatePhase(
                     NehaServicePhase.MIC_UNAVAILABLE,
-                    "Offline wake-word model failed to load.",
+                    "Offline wake-word model failed to load. Check Diagnostics; Accessibility remains active.",
                 )
                 updateNotification("Wake-word model unavailable")
                 return@launch
@@ -416,7 +455,7 @@ class NehaVoiceService : Service() {
                     if (read > 0) {
                         val level = NehaAudioEngine.computeRmsLevel(chunk, read)
                         NehaAssistantState.setAudioLevel(level * 0.42f)
-                        val hit = wakeWordEngine.processPcm(chunk, read)
+                        val hit = wakeWordClient.feedPcmAndPollDetection(chunk, read)
                         if (hit != null) {
                             NehaAssistantState.recordWakePhrase(hit.rawTag)
                             audioEngine.playWakeChime()
@@ -1021,7 +1060,7 @@ class NehaVoiceService : Service() {
         scope.launch {
             runCatching { liveManager.disconnect() }
         }
-        wakeWordEngine.release()
+        wakeWordClient.release()
         audioEngine.releaseAll(restoreAudioMode = true)
         releaseWakeLock()
         NehaAssistantState.setServiceFlags(
@@ -1177,7 +1216,7 @@ class NehaVoiceService : Service() {
         preRollCaptureJob?.cancel()
         liveMicJob?.cancel()
         idleWatchJob?.cancel()
-        wakeWordEngine.release()
+        wakeWordClient.release()
         audioEngine.releaseAll(restoreAudioMode = false)
         releaseWakeLock()
         scope.cancel()

@@ -8,6 +8,7 @@ import com.example.ai.TaskPlanner
 import com.example.data.local.SecureKeyStore
 import com.example.device.VolumeControlManager
 import com.example.neha.GeminiProtocol
+import com.example.neha.KwsCrashCircuitBreaker
 import com.example.neha.LiveServerEvent
 import com.example.neha.NehaConfirmOutcome
 import com.example.neha.NehaSafetyGate
@@ -238,5 +239,26 @@ class NehaCoreUnitTest {
         assertTrue(events.any { it is LiveServerEvent.SetupComplete })
         assertTrue(events.any { it is LiveServerEvent.InputTranscript && it.text == "Hey Neha" })
         assertTrue(events.any { it is LiveServerEvent.TurnComplete })
+    }
+
+    @Test
+    fun `kws crash circuit breaker trips after repeated disconnects and resets after window`() {
+        var nowMs = 1_000L
+        val breaker = KwsCrashCircuitBreaker(maxDisconnects = 2, windowMs = 10_000L, clockMs = { nowMs })
+
+        assertFalse(breaker.recordUnexpectedDisconnect())
+        assertEquals(1, breaker.recentCount())
+
+        nowMs = 15_000L // past window
+        assertFalse(breaker.recordUnexpectedDisconnect())
+        assertEquals(1, breaker.recentCount())
+
+        nowMs = 20_000L // within window
+        assertTrue(breaker.recordUnexpectedDisconnect())
+        assertEquals(2, breaker.recentCount())
+
+        breaker.reset()
+        assertEquals(0, breaker.recentCount())
+        assertFalse(breaker.recordUnexpectedDisconnect())
     }
 }
