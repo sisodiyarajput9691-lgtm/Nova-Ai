@@ -32,7 +32,15 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Grant execute permission and restore debug keystore
+      - name: Guard against Firebase AI Logic and App Check regressions
+        run: |
+          if grep -rnE "com\.google\.firebase|AppCheck|DebugAppCheckProviderFactory|RecaptchaAppCheckProviderFactory|google-services|firebase_applet_config" \
+            app/src app/build.gradle.kts build.gradle.kts gradle/libs.versions.toml settings.gradle.kts; then
+            echo "::error::Obsolete Firebase or App Check reference found!"
+            exit 1
+          fi
+
+      - name: Grant execute permission and prepare debug keystore
         run: |
           chmod +x gradlew
           if [ ! -f debug.keystore ]; then
@@ -51,21 +59,10 @@ jobs:
             fi
           fi
 
-      - name: Verify Firebase google-services.json
-        env:
-          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+      - name: Generate 3D N launcher icons and splash emblem
         run: |
-          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
-          fi
-          if [ ! -f app/google-services.json ]; then
-            echo "::error::Missing app/google-services.json!"
-            exit 1
-          fi
-          if ! grep -q '"com.aistudio.novaai.kxrqvn"' app/google-services.json; then
-            echo "::error::app/google-services.json does not match com.aistudio.novaai.kxrqvn."
-            exit 1
-          fi
+          pip install --quiet pillow sentencepiece
+          python3 scripts/generate_launcher_icons.py
 
       - name: Download Sherpa-ONNX 2.0.4 AAR and KWS mobile model
         run: |
@@ -84,7 +81,6 @@ jobs:
 
       - name: Generate and verify dual wake-word keywords
         run: |
-          pip install --quiet sentencepiece
           python3 scripts/generate_keywords.py \
             --bpe-model app/src/main/assets/kws/bpe.model \
             --tokens app/src/main/assets/kws/tokens.txt \
@@ -98,12 +94,12 @@ jobs:
           fi
 
       - name: Run unit tests and assemble Debug APK
-        run: ./gradlew :app:testDebugUnitTest --tests "com.example.NovaBrainUnitTest" --tests "com.example.NehaCoreUnitTest" --tests "com.example.NovaRobolectricTest" :app:assembleDebug --stacktrace
+        run: ./gradlew :app:testDebugUnitTest --tests "com.example.NovaBrainUnitTest" --tests "com.example.NehaCoreUnitTest" --tests "com.example.NovaRobolectricTest" --tests "com.example.ExampleRobolectricTest" :app:assembleDebug --stacktrace
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: android-ci-debug-apk
+          name: neha-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14

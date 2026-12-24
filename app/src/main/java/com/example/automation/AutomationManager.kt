@@ -83,7 +83,7 @@ class AutomationManager(
             NovaActionType.SET_ALARM -> {
                 val h = if (action.hour in 0..23) action.hour else 7
                 val m = if (action.minute in 0..59) action.minute else 0
-                deviceControlManager.setSystemAlarm(h, m, action.target.ifBlank { "NEHA AI Alarm" })
+                deviceControlManager.setSystemAlarm(h, m, action.target.ifBlank { "Neha Alarm" })
             }
 
             NovaActionType.CALL_CONTACT -> {

@@ -45,7 +45,7 @@ class NehaBootReceiver : BroadcastReceiver() {
 
         val notif = NotificationCompat.Builder(context, NehaVoiceService.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_nova_notification)
-            .setContentTitle("NEHA AI ready after reboot")
+            .setContentTitle("Neha ready after reboot")
             .setContentText("Tap to resume offline \"Hey Neha\" / \"Neha\" listening.")
             .setAutoCancel(true)
             .setContentIntent(tapIntent)

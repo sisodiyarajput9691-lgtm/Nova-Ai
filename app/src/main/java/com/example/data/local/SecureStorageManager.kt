@@ -29,6 +29,7 @@ data class NovaPreferences(
     // NEHA Live + Dual Wake Word settings
     val liveModelName: String = GeminiLiveManager.DEFAULT_LIVE_MODEL,
     val liveVoiceName: String = GeminiLiveManager.DEFAULT_LIVE_VOICE,
+    val customRestModel: String = "",
     val heyNehaThreshold: Float = 0.25f,
     val nehaThreshold: Float = 0.34f,
     val wakeBoostScore: Float = 1.80f,
@@ -51,6 +52,7 @@ class SecureStorageManager(private val context: Context) {
 
         val LIVE_MODEL_NAME = stringPreferencesKey("neha_live_model")
         val LIVE_VOICE_NAME = stringPreferencesKey("neha_live_voice")
+        val CUSTOM_REST_MODEL = stringPreferencesKey("neha_custom_rest_model")
         val HEY_NEHA_THRESHOLD = floatPreferencesKey("neha_hey_threshold")
         val NEHA_THRESHOLD = floatPreferencesKey("neha_single_threshold")
         val WAKE_BOOST_SCORE = floatPreferencesKey("neha_wake_boost")
@@ -75,6 +77,7 @@ class SecureStorageManager(private val context: Context) {
             memoryConsentEnabled = prefs[Keys.MEMORY_CONSENT] ?: true,
             liveModelName = prefs[Keys.LIVE_MODEL_NAME] ?: GeminiLiveManager.DEFAULT_LIVE_MODEL,
             liveVoiceName = prefs[Keys.LIVE_VOICE_NAME] ?: GeminiLiveManager.DEFAULT_LIVE_VOICE,
+            customRestModel = prefs[Keys.CUSTOM_REST_MODEL] ?: "",
             heyNehaThreshold = (prefs[Keys.HEY_NEHA_THRESHOLD] ?: 0.25f).coerceIn(0.10f, 0.60f),
             nehaThreshold = (prefs[Keys.NEHA_THRESHOLD] ?: 0.34f).coerceIn(0.15f, 0.70f),
             wakeBoostScore = (prefs[Keys.WAKE_BOOST_SCORE] ?: 1.80f).coerceIn(1.0f, 2.8f),
@@ -125,6 +128,10 @@ class SecureStorageManager(private val context: Context) {
 
     suspend fun setLiveVoiceName(voiceName: String) {
         context.novaDataStore.edit { it[Keys.LIVE_VOICE_NAME] = voiceName }
+    }
+
+    suspend fun setCustomRestModel(modelName: String) {
+        context.novaDataStore.edit { it[Keys.CUSTOM_REST_MODEL] = modelName.trim() }
     }
 
     suspend fun setWakeSensitivity(heyNehaThreshold: Float, nehaThreshold: Float, boost: Float) {

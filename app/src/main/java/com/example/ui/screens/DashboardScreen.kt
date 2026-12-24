@@ -126,7 +126,7 @@ fun DashboardScreen(
             ) {
                 Column {
                     Text(
-                        text = "NEHA AI",
+                        text = "Neha",
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
@@ -202,8 +202,8 @@ fun DashboardScreen(
                     Text(
                         text = when (voiceState.phase) {
                             VoicePhase.LISTENING -> "Listening in Hindi / English / Hinglish..."
-                            VoicePhase.PROCESSING -> "NEHA Brain planning..."
-                            VoicePhase.SPEAKING -> "NEHA is speaking..."
+                            VoicePhase.PROCESSING -> "Neha Brain planning..."
+                            VoicePhase.SPEAKING -> "Neha is speaking..."
                             else -> "Tap Orb for Voice & Wake Word"
                         },
                         style = MaterialTheme.typography.titleMedium,

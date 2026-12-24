@@ -1,42 +1,37 @@
-# NEHA AI — Personal Android 15 Voice Agent
+# Neha — Personal Android 15 Voice Agent
 
-Upgraded in-place from `Nova-Ai` (preserving package `com.aistudio.novaai.kxrqvn`, Firebase AI Logic, App Check, `google-services.json`, Room DB, DataStore, chat, memory, reminders, notes, vision OCR, and all existing screens).
+Upgraded in-place from `Nova-Ai` (preserving package `com.aistudio.novaai.kxrqvn`, Room DB, DataStore, chat, memory, reminders, notes, vision OCR, dual offline wake word, Telecom calling, Accessibility, Notification Listener, and all existing screens).
 
-## Core Architecture
-- **One unified assistant (`NEHA`)** with **one** offline wake-word engine (`WakeWordEngine` using `sherpa-onnx` 2.0.4 + Zipformer GigaSpeech 3.3M INT8) and **one** persistent microphone Foreground Service (`NehaVoiceService`, `foregroundServiceType="microphone"`).
-- **Dual offline wake phrases**:
-  - `"Hey Neha"` (`@HEY_NEHA`, default threshold `0.25`)
-  - `"Neha"` (`@NEHA`, stricter default threshold `0.34` to reduce false triggers)
-  - Both phrases feed independent sensitivity sliders via `assets/kws/keywords_template.txt` and activate the exact same `NEHA` assistant.
-  - Pre-roll audio ring buffer (~1.5s) preserves commands spoken right after `"Neha"` while Gemini Live connects.
-- **Gemini Live via existing Firebase AI Logic**: `Firebase.ai.liveModel(...)` (`firebase-ai:18.1.0`, App Check secured — **no hardcoded API keys**). Supports `gemini-3.8-live` (default) and `gemini-4-live`, barge-in interruption, live input/output transcripts, session resumption, and async tool calling.
-- **Native Android Telecom (`RoleManager.ROLE_DIALER`)**: `NehaInCallService` + `NehaDialerActivity` (`ACTION_DIAL` / `tel:`) + `CallController` for incoming answer/reject, outgoing calls (with ambiguous contact detection), disconnect, speaker, mute, hold, and missed-call notifications.
-- **Call ↔ Wake-Word Mic Coordination**: Keeps offline wake listening available during `RINGING` (when permitted), immediately pauses NEHA's mic when a call becomes `DIALING`/`ACTIVE`/`HOLDING`, and cleanly resumes afterward.
-- **Experimental AI Call Conversation**: Opt-in during an active call only. Uses speakerphone + permitted mic audio with `AcousticEchoCanceler` + `NoiseSuppressor` + feedback suppression + visible active indicator and instant Stop button.
-- **Verified `AudioManager` Volume & Device Controls**: Media, Ringtone, Alarm, Call, and Notification streams (up, down, percentage, max, silent/vibrate/normal with DND policy checks and read-back verification) plus rear flashlight toggle.
-- **Upgraded Accessibility & Notifications**: Semantic-first `AccessibilityNodeInfo` actions (`click`, `long_click`, `scroll`, `set_text`, global Back/Home/Recents/Notifications) with gesture fallbacks and password masking inside `NovaAccessibilityService` (class name preserved), plus opt-in `NehaNotificationListenerService`.
-- **11-Item NEHA Permissions Dashboard**: Live Android status checks for Microphone, Contacts, Phone, Default Dialer role, Notifications, Accessibility Service, Notification Listener, Do Not Disturb policy, Battery optimization, Foreground mic service, Internet, and Firebase AI Logic.
-- **Safety & Privacy**: Hard-coded `NehaSafetyGate` blocks calls, message drafts, deletes, and risky UI taps until explicit user speech confirmation (*"yes / haan / go ahead"*) or tapping **Confirm**. Includes **Pause Listening**, **Stop Assistant**, and **Emergency Stop**.
+## What Changed in v3.0
+- **Official App Name**: **`Neha`** across launcher, UI, notifications, and strings.
+- **Premium 3D `N` App Icon**: Generated adaptive launcher icon (`mipmap-*` square & round PNGs, `drawable-nodpi/ic_neha_n_adaptive_fg.png`, monochrome notification/themed `N`, and splash emblem).
+- **Direct Google Gemini API (Zero Firebase / Zero App Check)**:
+  - Completely removed Firebase AI Logic, Firebase App Check, `DebugAppCheckProviderFactory`, `google-services`, `google-services.json`, and `firebase_applet_config.xml`.
+  - Users enter their own Google AI Studio Gemini API key in **Settings → Direct Google Gemini API Key**.
+  - Key is encrypted on-device with **Android Keystore (`AES/GCM/NoPadding`)** via `SecureKeyStore`. Never hardcoded, committed, or logged.
+  - Direct REST client (`GeminiRestClient`) targets `https://generativelanguage.googleapis.com/v1beta` with `x-goog-api-key` header, real connectivity test (`GET /v1beta/models` + test `generateContent`), live model listing, custom model override, and clear classification for invalid keys, quota (`429`), model-not-found (`404`), and network/server errors.
+  - Direct Gemini Live WebSocket client (`GeminiLiveManager` + `GeminiProtocol`) connects to `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` supporting `gemini-3.8-live` and `gemini-3.8-live-extended-thinking`, barge-in, session resumption, and non-blocking phone tool calling.
+
+## Core Features Preserved
+- **One unified assistant (`Neha`)** with one offline wake-word engine (`WakeWordEngine` using `sherpa-onnx` 2.0.4 + Zipformer GigaSpeech 3.3M INT8) and one persistent microphone Foreground Service (`NehaVoiceService`, `foregroundServiceType="microphone"`).
+- **Dual offline wake phrases**: `"Hey Neha"` (`@HEY_NEHA`, default threshold `0.25`) and `"Neha"` (`@NEHA`, stricter default threshold `0.34`), independently tunable in Settings.
+- **Native Android Telecom (`RoleManager.ROLE_DIALER`)**: `NehaInCallService` + `NehaDialerActivity` + `CallController` for answer/reject, outgoing calls, disconnect, speaker, mute, hold, and call ↔ wake-word mic coordination.
+- **Experimental AI Call Conversation**: Opt-in speakerphone + echo cancellation route during active calls.
+- **Verified `AudioManager` Volume & Device Controls**: Media, Ringtone, Alarm, Call, Notification, silent/vibrate/normal (DND checked), and rear flashlight.
+- **Accessibility & Notification Access**: Semantic-first `NovaAccessibilityService` actions and opt-in `NehaNotificationListenerService`.
+- **11-Item Permissions Dashboard**: Live Android status checks including Direct Gemini API Key saved status.
+- **Safety & Privacy**: `NehaSafetyGate` confirmation for calls/messages/deletes/risky taps, plus Pause, Stop Assistant, and Emergency Stop.
 
 ## Vivo T2x 5G (Android 15) Setup Guide
-1. Install the built Debug APK (`neha-ai-debug.apk`).
-2. Open **NEHA AI → Permissions Dashboard** and grant:
-   - **Microphone** & **Notifications**
-   - **Contacts** & **Phone** (for calling by name and call state)
-   - **Default Dialer Role** → choose **NEHA Phone** for full `InCallService` answer/reject/speaker/mute control
-   - **Accessibility Service** → on Android 13–15 sideloaded APKs, tap **App Info → ⋮ → Allow restricted settings** first, then turn on **NEHA Phone Control**
-   - **Notification Listener** *(optional, to read/open notifications)*
-   - **Do Not Disturb Access** *(optional, required for Silent mode / 0% ringtone)*
-   - **Battery Optimization** → set to **Unrestricted**
-3. **Vivo Funtouch OS 15 background tips**:
-   - Settings → Battery → Background power consumption management → **Neha AI** → **High background power usage / Don't restrict**.
-   - Allow **Autostart** if listed.
-   - Lock **Neha AI** in the Recents switcher.
-4. Go to **Voice HUD → Start Standby** to begin offline `"Hey Neha"` / `"Neha"` listening.
+1. Install `neha-release.apk`.
+2. Open **Settings → Direct Google Gemini API Key**, paste your key from Google AI Studio, and tap **Save & Test**.
+3. Open **Permissions Dashboard** and grant Microphone, Notifications, Contacts, Phone, Default Dialer Role, Accessibility (first tap **App Info → ⋮ → Allow restricted settings** for sideloaded APKs), Notification Listener (optional), DND access (optional), and Battery **Unrestricted**.
+4. In Vivo Funtouch OS 15: allow high background power usage, Autostart (if present), and lock **Neha** in Recents.
+5. Open **Voice → Start Standby** to start offline `"Hey Neha"` / `"Neha"` listening.
 
-## Known Android 15 / Vivo T2x 5G Limitations
-- Cannot listen when the phone is completely **powered off**.
-- Screen-off / locked-screen wake detection depends on Android and Vivo's battery manager keeping the `microphone` Foreground Service alive; guaranteed 24/7 availability cannot be promised.
-- Android 15 forbids auto-starting a `microphone` Foreground Service from `BOOT_COMPLETED`; after reboot, `NehaBootReceiver` posts a notification to resume with one tap.
-- **AI Call Conversation** is experimental: ordinary Android apps do not have unrestricted access to internal cellular downlink call audio without hidden/root APIs; it uses a transparent speakerphone route.
-- **Unit/CI verification vs. real-device testing**: All automated unit tests and APK packaging run in GitHub Actions. Real-device testing on a Vivo T2x 5G (Android 15) — including wake-word accuracy/false wakes for Hindi-accented `"Hey Neha"` / `"Neha"`, screen-off behavior, battery drain, Telecom role behavior, and AI Call Conversation echo performance — must be performed on the physical phone.
+## Honest Limitations & Notes
+- Cannot listen when the phone is completely **powered off**. Screen-off/lock-screen listening depends on Android/Vivo keeping the microphone Foreground Service alive.
+- Android 15 blocks auto-starting microphone Foreground Services on boot; tap Neha's post-reboot notification to resume.
+- **AI Call Conversation** uses a transparent speakerphone route because ordinary Android apps cannot capture unrestricted internal cellular downlink audio.
+- **Signing**: If no upload keystore secrets (`KEYSTORE_PATH` / `STORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD`) are provided in GitHub Actions, the release APK falls back to the CI debug keystore so it installs directly on test devices.
+- **Verification scope**: Automated unit/Robolectric tests, resource/icon packaging, zero-Firebase verification, and APK compilation run in GitHub Actions. Real-device testing with your personal Gemini API key on a Vivo T2x 5G (Android 15) must be performed on the physical device.

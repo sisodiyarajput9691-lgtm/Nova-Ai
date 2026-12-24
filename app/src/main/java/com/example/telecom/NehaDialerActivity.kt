@@ -179,7 +179,7 @@ private fun NehaDialerScreen(
                     Text("Call", fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) {
-                    Text("Back to NEHA AI")
+                    Text("Back to Neha")
                 }
             }
         } else {

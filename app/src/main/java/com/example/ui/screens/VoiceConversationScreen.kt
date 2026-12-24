@@ -172,7 +172,7 @@ fun VoiceConversationScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "NEHA Voice HUD",
+                    text = "Neha Voice",
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
@@ -455,7 +455,7 @@ fun VoiceConversationScreen(
             Text(
                 text = nehaState.liveAssistantTranscript.ifBlank {
                     voiceState.lastAiReply.ifBlank {
-                        "NEHA speaks Hindi, English, and Hinglish naturally via Gemini Live (Firebase AI Logic) with instant interruption."
+                        "Neha speaks Hindi, English, and Hinglish naturally via direct Gemini Live API with instant interruption."
                     }
                 },
                 style = MaterialTheme.typography.bodyMedium,

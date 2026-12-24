@@ -11,7 +11,7 @@ enum class LanguageMode(val label: String) {
 }
 
 enum class AiModelTier(val modelId: String, val label: String) {
-    FLAGSHIP("gemini-4-hydrogen", "Gemini 4 Hydrogen (Balanced)"),
+    FLAGSHIP("gemini-3.8-flash", "Gemini 3.8 Flash (Balanced)"),
     FAST("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite (Ultra Fast)")
 }
 

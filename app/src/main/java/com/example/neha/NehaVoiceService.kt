@@ -33,30 +33,23 @@ import com.example.reminders.ReminderManager
 import com.example.telecom.CallController
 import com.example.telecom.ContactsHelper
 import com.example.telecom.NehaCallPhase
-import com.google.firebase.ai.type.FunctionCallPart
+import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 import java.util.Calendar
 import java.util.Locale
 
 /**
- * THE SINGLE persistent microphone Foreground Service for NEHA AI.
+ * THE SINGLE persistent microphone Foreground Service for Neha.
  * Owns:
  *  - Dual offline wake-word engine ("Hey Neha" and "Neha" in one stream)
- *  - Gemini Live session over Firebase AI Logic (zero hardcoded API keys)
+ *  - Direct Gemini Live WebSocket session using user's Keystore-encrypted API key
  *  - Single AudioRecord / AudioTrack lifecycle (prevents duplicate mic listeners)
  *  - Call mic coordination (pauses wake mic during active calls; optional AI Call Conversation)
  *  - Safety confirmation gate for sensitive actions (calls, messages, deletes, risky taps)
@@ -179,7 +172,7 @@ class NehaVoiceService : Service() {
             return START_NOT_STICKY
         }
 
-        if (!promoteToForeground("Initializing NEHA AI…")) {
+        if (!promoteToForeground("Initializing Neha…")) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -258,6 +251,7 @@ class NehaVoiceService : Service() {
                 if (liveActive) {
                     isMuted = !isMuted
                     NehaAssistantState.setServiceFlags(muted = isMuted)
+                    if (isMuted) liveManager.sendAudioStreamEnd()
                     NehaAssistantState.log("Mic", if (isMuted) "Muted" else "Unmuted")
                     updateNotification()
                 }
@@ -689,7 +683,7 @@ class NehaVoiceService : Service() {
         }
     }
 
-    private suspend fun executeLiveTool(call: FunctionCallPart): JsonObject {
+    private suspend fun executeLiveTool(call: LiveFunctionCall): JSONObject {
         val name = call.name
         NehaAssistantState.log("Tool", "$name(${call.args})")
         lastActivityMs = System.currentTimeMillis()
@@ -697,11 +691,17 @@ class NehaVoiceService : Service() {
             NehaAssistantState.updatePhase(NehaServicePhase.PROCESSING, "Running $name…")
         }
 
-        fun argStr(k: String): String = call.args[k]?.jsonPrimitive?.contentOrNull.orEmpty()
-        fun argInt(k: String, default: Int = 0): Int = call.args[k]?.jsonPrimitive?.intOrNull
-            ?: argStr(k).toIntOrNull() ?: default
-        fun argBool(k: String, default: Boolean = false): Boolean =
-            argStr(k).equals("true", ignoreCase = true) || (argStr(k).isEmpty() && default)
+        fun argStr(k: String): String = call.args[k]?.toString().orEmpty()
+        fun argInt(k: String, default: Int = 0): Int = when (val v = call.args[k]) {
+            is Number -> v.toInt()
+            is String -> v.toIntOrNull() ?: default
+            else -> default
+        }
+        fun argBool(k: String, default: Boolean = false): Boolean = when (val v = call.args[k]) {
+            is Boolean -> v
+            is String -> v.equals("true", ignoreCase = true)
+            else -> default
+        }
 
         return try {
             when (name) {
@@ -764,10 +764,9 @@ class NehaVoiceService : Service() {
                                 saveTaskLog("Call ${target.displayName}", "CALL", r.status.name, r.message)
                                 r.message
                             }
-                            buildJsonObject {
-                                put("status", "confirmation_required")
-                                put("instruction", "Ask the user verbally: 'Should I call ${target.displayName}?' Call confirm_pending_action ONLY after they clearly say yes.")
-                            }
+                            JSONObject()
+                                .put("status", "confirmation_required")
+                                .put("instruction", "Ask the user verbally: 'Should I call ${target.displayName}?' Call confirm_pending_action ONLY after they clearly say yes.")
                         }
                     }
                 }
@@ -913,7 +912,7 @@ class NehaVoiceService : Service() {
                 }
 
                 "set_alarm" -> {
-                    val res = deviceControl.setSystemAlarm(argInt("hour", 7), argInt("minute", 0), argStr("label").ifBlank { "NEHA AI Alarm" })
+                    val res = deviceControl.setSystemAlarm(argInt("hour", 7), argInt("minute", 0), argStr("label").ifBlank { "Neha Alarm" })
                     jsonResult(res.status.name, res.message)
                 }
 
@@ -1076,10 +1075,9 @@ class NehaVoiceService : Service() {
         }
     }
 
-    private fun jsonResult(status: String, message: String): JsonObject = buildJsonObject {
-        put("status", status)
-        put("result", message)
-    }
+    private fun jsonResult(status: String, message: String): JSONObject = JSONObject()
+        .put("status", status)
+        .put("result", message)
 
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1110,7 +1108,7 @@ class NehaVoiceService : Service() {
             true
         } catch (e: Exception) {
             NehaAssistantState.log("Service", "startForeground failed: ${e.message}")
-            NehaAssistantState.updatePhase(NehaServicePhase.MIC_UNAVAILABLE, "Open NEHA AI to start listening: ${e.message}")
+            NehaAssistantState.updatePhase(NehaServicePhase.MIC_UNAVAILABLE, "Open Neha to start listening: ${e.message}")
             false
         }
     }
@@ -1134,7 +1132,7 @@ class NehaVoiceService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_nova_notification)
-            .setContentTitle("NEHA AI")
+            .setContentTitle("Neha")
             .setContentText(text)
             .setOngoing(true)
             .setSilent(true)

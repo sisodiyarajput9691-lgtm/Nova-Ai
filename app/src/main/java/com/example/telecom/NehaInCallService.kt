@@ -6,7 +6,7 @@ import android.telecom.CallAudioState
 import android.telecom.InCallService
 
 /**
- * Native Android Telecom InCallService enabled when the user sets NEHA AI
+ * Native Android Telecom InCallService enabled when the user sets Neha
  * as their Default Phone / Dialer app via RoleManager.ROLE_DIALER.
  */
 class NehaInCallService : InCallService() {

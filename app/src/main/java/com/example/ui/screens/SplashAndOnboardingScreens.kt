@@ -121,13 +121,13 @@ fun SplashScreen(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_nova_icon_clean),
-                    contentDescription = "NEHA AI emblem",
+                    contentDescription = "Neha emblem",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
             }
             Text(
-                text = "NEHA AI",
+                text = "Neha",
                 style = MaterialTheme.typography.displaySmall,
                 color = MaterialTheme.colorScheme.onBackground
             )
@@ -199,7 +199,7 @@ fun OnboardingScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "NEHA AI",
+                    text = "Neha",
                     style = MaterialTheme.typography.titleLarge,
                     color = ElectricCyan
                 )
@@ -217,7 +217,7 @@ fun OnboardingScreen(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_nova_hero_banner_1796811436330),
-                    contentDescription = "NEHA AI acoustic banner",
+                    contentDescription = "Neha acoustic banner",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -483,7 +483,7 @@ fun PermissionSetupScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 LiveStatusRow(Icons.Default.GraphicEq, "Foreground Mic Service", permissions.foregroundServiceRunning, "Running", "Stopped")
                 LiveStatusRow(Icons.Default.Wifi, "Internet Connection", permissions.internetConnected, "Online", "Offline")
-                LiveStatusRow(Icons.Default.Cloud, "Gemini / Firebase AI Logic", permissions.geminiFirebaseReady, "Initialized", "Not Ready")
+                LiveStatusRow(Icons.Default.Cloud, "Direct Gemini API Key", permissions.geminiApiKeyConfigured, "Saved", "Add in Settings")
             }
 
             Spacer(modifier = Modifier.height(6.dp))
@@ -496,7 +496,7 @@ fun PermissionSetupScreen(
                 Button(
                     onClick = onContinue,
                     modifier = Modifier.weight(1.4f).height(50.dp).testTag("permissions_continue_button")
-                ) { Text("Enter NEHA AI") }
+                ) { Text("Enter Neha") }
             }
         }
     }

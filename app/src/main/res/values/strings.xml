@@ -1,14 +1,14 @@
 <resources>
-    <string name="app_name">Neha AI</string>
-    <string name="nova_tagline">Personal Hands-Free Android AI Agent</string>
-    <string name="dialer_label">NEHA Phone</string>
-    <string name="accessibility_service_label">NEHA Phone Control</string>
-    <string name="accessibility_service_description">Optional NEHA AI Phone Control. Only when you enable this, NEHA can read visible non-password text, tap buttons, scroll, long-press, enter text, and navigate when you ask by voice. NEHA never reads passwords or OTP fields and always asks before sensitive actions.</string>
-    <string name="notification_listener_label">NEHA Notification Reader</string>
-    <string name="reminder_channel_name">NEHA Reminders</string>
-    <string name="reminder_channel_description">Scheduled personal reminders created with NEHA AI</string>
-    <string name="neha_voice_channel_name">NEHA Voice Listening</string>
+    <string name="app_name">Neha</string>
+    <string name="nova_tagline">Personal Hands-Free Android Assistant</string>
+    <string name="dialer_label">Neha Phone</string>
+    <string name="accessibility_service_label">Neha Phone Control</string>
+    <string name="accessibility_service_description">Optional Neha Phone Control. Only when you enable this, Neha can read visible non-password text, tap buttons, scroll, long-press, enter text, and navigate when you ask by voice. Neha never reads passwords or OTP fields and always asks before sensitive actions.</string>
+    <string name="notification_listener_label">Neha Notification Reader</string>
+    <string name="reminder_channel_name">Neha Reminders</string>
+    <string name="reminder_channel_description">Scheduled personal reminders created with Neha</string>
+    <string name="neha_voice_channel_name">Neha Voice Listening</string>
     <string name="neha_voice_channel_description">Persistent status for offline \"Hey Neha\" / \"Neha\" wake-word detection and active Gemini Live voice calls.</string>
-    <string name="neha_call_channel_name">NEHA Phone &amp; Missed Calls</string>
+    <string name="neha_call_channel_name">Neha Phone &amp; Missed Calls</string>
     <string name="neha_call_channel_description">Incoming, active, missed, and experimental AI Call Conversation alerts.</string>
 </resources>

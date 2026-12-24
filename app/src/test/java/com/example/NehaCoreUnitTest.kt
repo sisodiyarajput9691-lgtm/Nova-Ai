@@ -1,15 +1,21 @@
 package com.example
 
 import com.example.ai.DetectedLanguage
+import com.example.ai.GeminiErrorKind
+import com.example.ai.GeminiRestClient
 import com.example.ai.NovaActionType
 import com.example.ai.TaskPlanner
+import com.example.data.local.SecureKeyStore
 import com.example.device.VolumeControlManager
+import com.example.neha.GeminiProtocol
+import com.example.neha.LiveServerEvent
 import com.example.neha.NehaConfirmOutcome
 import com.example.neha.NehaSafetyGate
 import com.example.neha.NehaSafetyRules
 import com.example.neha.SpeechConfirmDecision
 import com.example.neha.WakeWordEngine
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -136,5 +142,96 @@ class NehaCoreUnitTest {
         assertTrue(NehaSafetyRules.isRiskyUiLabel("Delete"))
         assertFalse(NehaSafetyRules.isRiskyUiLabel("Call history"))
         assertFalse(NehaSafetyRules.isRiskyUiLabel("Payment methods"))
+    }
+
+    @Test
+    fun `secure key mask hides secret middle while handling short or empty keys`() {
+        assertEquals("", SecureKeyStore.maskKey("   "))
+        assertEquals("••••••••", SecureKeyStore.maskKey("12345678"))
+        assertEquals("TEST••••••9XYZ", SecureKeyStore.maskKey("TEST_KEY_ABCDEFGH_123456789XYZ"))
+    }
+
+    @Test
+    fun `gemini REST client classifies API key, quota, model, and server errors accurately`() {
+        val badKey = GeminiRestClient.classifyHttpError(400, """{"error":{"message":"API key not valid. Please pass a valid API key."}}""")
+        assertEquals(GeminiErrorKind.INVALID_KEY, badKey.kind)
+
+        val unauth = GeminiRestClient.classifyHttpError(401, """{"error":{"message":"Unauthenticated"}}""")
+        assertEquals(GeminiErrorKind.INVALID_KEY, unauth.kind)
+
+        val quota = GeminiRestClient.classifyHttpError(429, """{"error":{"message":"Quota exceeded"}}""")
+        assertEquals(GeminiErrorKind.QUOTA_EXCEEDED, quota.kind)
+        assertTrue(quota.isTransient)
+
+        val missingModel = GeminiRestClient.classifyHttpError(404, """{"error":{"message":"models/bad-model is not found"}}""")
+        assertEquals(GeminiErrorKind.MODEL_NOT_FOUND, missingModel.kind)
+
+        val serverErr = GeminiRestClient.classifyHttpError(503, """{"error":{"message":"Service unavailable"}}""")
+        assertEquals(GeminiErrorKind.SERVER_ERROR, serverErr.kind)
+        assertTrue(serverErr.isTransient)
+    }
+
+    @Test
+    fun `gemini REST client parses generateContent models and extracts text`() {
+        val modelsJson = """
+            {
+              "models": [
+                {"name": "models/gemini-3.8-flash", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-3.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"]},
+                {"name": "models/gemini-embedding-001", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-tts-preview", "supportedGenerationMethods": ["generateContent"]}
+              ]
+            }
+        """.trimIndent()
+        val parsed = GeminiRestClient.parseModelNames(modelsJson)
+        assertEquals(listOf("gemini-3.8-flash", "gemini-3.5-flash-lite"), parsed)
+
+        val replyJson = """
+            {
+              "candidates": [
+                {"content": {"parts": [{"text": "Namaste "}, {"text": "ji!"}]}}
+              ]
+            }
+        """.trimIndent()
+        assertEquals("Namaste ji!", GeminiRestClient.extractGeneratedText(replyJson))
+    }
+
+    @Test
+    fun `gemini Live protocol omits thinkingConfig on base model and enables it on extended thinking`() {
+        val baseSetup = JSONObject(
+            GeminiProtocol.buildSetupMessage(
+                modelName = "gemini-3.8-live",
+                voiceName = "Aoede",
+                systemPrompt = "You are Neha."
+            )
+        ).getJSONObject("setup")
+        assertEquals("models/gemini-3.8-live", baseSetup.getString("model"))
+        assertFalse(baseSetup.getJSONObject("generationConfig").has("thinkingConfig"))
+
+        val fnDecls = baseSetup.getJSONArray("tools").getJSONObject(0).getJSONArray("functionDeclarations")
+        assertTrue(fnDecls.length() >= 25)
+        for (i in 0 until fnDecls.length()) {
+            assertEquals("NON_BLOCKING", fnDecls.getJSONObject(i).getString("behavior"))
+        }
+
+        val extSetup = JSONObject(
+            GeminiProtocol.buildSetupMessage(
+                modelName = "gemini-3.8-live-extended-thinking",
+                voiceName = "Kore",
+                systemPrompt = "You are Neha."
+            )
+        ).getJSONObject("setup")
+        assertEquals(
+            "low",
+            extSetup.getJSONObject("generationConfig").getJSONObject("thinkingConfig").getString("thinkingLevel")
+        )
+
+        val events = GeminiProtocol.parseServerMessage(
+            """{"setupComplete":{},"serverContent":{"inputTranscription":{"text":"Hey Neha"},"turnComplete":true}}"""
+        )
+        assertTrue(events.any { it is LiveServerEvent.SetupComplete })
+        assertTrue(events.any { it is LiveServerEvent.InputTranscript && it.text == "Hey Neha" })
+        assertTrue(events.any { it is LiveServerEvent.TurnComplete })
     }
 }

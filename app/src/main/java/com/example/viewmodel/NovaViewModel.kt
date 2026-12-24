@@ -6,11 +6,13 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AIEngine
-import com.example.ai.FirebaseAIEngine
-import com.example.ai.FirebaseInitDiagnostics
-import com.example.ai.FirebaseNotConfiguredException
-import com.example.ai.FirebaseStatus
+import com.example.ai.DirectGeminiAIEngine
+import com.example.ai.GeminiApiException
+import com.example.ai.GeminiConnectionStatus
+import com.example.ai.GeminiErrorKind
+import com.example.ai.GeminiRestClient
 import com.example.ai.LanguageDetector
+import com.example.data.local.SecureKeyStore
 import com.example.ai.SensitiveActionRequest
 import com.example.ai.StepExecutionState
 import com.example.ai.SuggestedMemory
@@ -71,13 +73,18 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
     private val taskLogDao = database.taskLogDao()
 
     val storageManager = SecureStorageManager(application)
+    val secureKeyStore = SecureKeyStore(application)
     val permissionManager = PermissionManager(application)
     val deviceControlManager = DeviceControlManager(application)
     val volumeControlManager = VolumeControlManager(application)
     val memoryManager = MemoryManager(database.memoryDao())
     val reminderManager = ReminderManager(application, database.reminderDao(), database.noteDao())
 
-    private val aiEngine: AIEngine = FirebaseAIEngine(application)
+    private val aiEngine: AIEngine = DirectGeminiAIEngine(
+        context = application,
+        keyStore = secureKeyStore,
+        customModelProvider = { preferences.value.customRestModel },
+    )
     val screenUnderstandingManager = ScreenUnderstandingManager(application, aiEngine)
     val automationManager = AutomationManager(
         context = application,
@@ -129,8 +136,24 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
     private val _permissions = MutableStateFlow(permissionManager.getSnapshot())
     val permissions: StateFlow<PermissionSnapshot> = _permissions.asStateFlow()
 
-    private val _firebaseStatus = MutableStateFlow(FirebaseInitDiagnostics.inspect(application))
-    val firebaseStatus: StateFlow<FirebaseStatus> = _firebaseStatus.asStateFlow()
+    private val _geminiStatus = MutableStateFlow<GeminiConnectionStatus>(
+        if (secureKeyStore.hasApiKey()) {
+            GeminiConnectionStatus.Connected(
+                verifiedModel = preferences.value.customRestModel.ifBlank { AiModelTier.FLAGSHIP.modelId },
+                availableModels = emptyList(),
+                detail = "API key saved (${SecureKeyStore.maskKey(secureKeyStore.getApiKey())}) — tap Test Connection to verify",
+            )
+        } else {
+            GeminiConnectionStatus.NotConfigured
+        }
+    )
+    val geminiStatus: StateFlow<GeminiConnectionStatus> = _geminiStatus.asStateFlow()
+
+    private val _availableGeminiModels = MutableStateFlow<List<String>>(emptyList())
+    val availableGeminiModels: StateFlow<List<String>> = _availableGeminiModels.asStateFlow()
+
+    private val _apiKeyPreview = MutableStateFlow(SecureKeyStore.maskKey(secureKeyStore.getApiKey()))
+    val apiKeyPreview: StateFlow<String> = _apiKeyPreview.asStateFlow()
 
     private val _telemetry = MutableStateFlow(deviceControlManager.getDeviceTelemetry())
     val telemetry: StateFlow<DeviceTelemetry> = _telemetry.asStateFlow()
@@ -184,7 +207,85 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshDeviceAndPermissions() {
         _permissions.value = permissionManager.getSnapshot()
         _telemetry.value = deviceControlManager.getDeviceTelemetry()
-        _firebaseStatus.value = FirebaseInitDiagnostics.inspect(getApplication())
+        _apiKeyPreview.value = SecureKeyStore.maskKey(secureKeyStore.getApiKey())
+    }
+
+    fun saveAndTestGeminiApiKey(newKey: String) {
+        val clean = newKey.trim()
+        if (clean.isEmpty()) {
+            _toastMessage.value = "Enter a valid Gemini API key."
+            return
+        }
+        secureKeyStore.saveApiKey(clean)
+        _apiKeyPreview.value = SecureKeyStore.maskKey(clean)
+        refreshDeviceAndPermissions()
+        testGeminiConnection()
+    }
+
+    fun clearGeminiApiKey() {
+        secureKeyStore.clearApiKey()
+        _apiKeyPreview.value = ""
+        _availableGeminiModels.value = emptyList()
+        _geminiStatus.value = GeminiConnectionStatus.NotConfigured
+        refreshDeviceAndPermissions()
+        _toastMessage.value = "Gemini API key removed from device."
+    }
+
+    fun testGeminiConnection() {
+        val key = secureKeyStore.getApiKey()
+        if (key.isBlank()) {
+            _geminiStatus.value = GeminiConnectionStatus.NotConfigured
+            _toastMessage.value = "Save a Gemini API key first."
+            return
+        }
+        val targetModel = preferences.value.customRestModel.ifBlank { preferences.value.aiModelTier.modelId }
+        _geminiStatus.value = GeminiConnectionStatus.Testing
+        viewModelScope.launch {
+            val result = GeminiRestClient.testConnection(key, targetModel)
+            _geminiStatus.value = result
+            when (result) {
+                is GeminiConnectionStatus.Connected -> {
+                    _availableGeminiModels.value = result.availableModels
+                    _toastMessage.value = "Gemini API connected!"
+                }
+                is GeminiConnectionStatus.Failed -> {
+                    if (result.availableModels.isNotEmpty()) {
+                        _availableGeminiModels.value = result.availableModels
+                    }
+                    _toastMessage.value = result.message
+                }
+                else -> Unit
+            }
+            refreshDeviceAndPermissions()
+        }
+    }
+
+    fun fetchAvailableGeminiModels() {
+        val key = secureKeyStore.getApiKey()
+        if (key.isBlank()) {
+            _toastMessage.value = "Save a Gemini API key first."
+            return
+        }
+        _geminiStatus.value = GeminiConnectionStatus.Testing
+        viewModelScope.launch {
+            try {
+                val models = GeminiRestClient.listGenerateContentModels(key)
+                _availableGeminiModels.value = models
+                val current = preferences.value.customRestModel.ifBlank { preferences.value.aiModelTier.modelId }
+                _geminiStatus.value = GeminiConnectionStatus.Connected(
+                    verifiedModel = current,
+                    availableModels = models,
+                    detail = "Loaded ${models.size} Gemini models from Google API",
+                )
+            } catch (e: GeminiApiException) {
+                _geminiStatus.value = GeminiConnectionStatus.Failed(e.kind, e.message)
+                _toastMessage.value = e.message
+            }
+        }
+    }
+
+    fun setCustomRestModel(modelName: String) {
+        viewModelScope.launch { storageManager.setCustomRestModel(modelName) }
     }
 
     fun loadInstalledApps() {
@@ -336,67 +437,52 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 }
-            } catch (e: FirebaseNotConfiguredException) {
-                Log.e(TAG, "Firebase not configured in APK build", e)
-                val configMsg = e.localizedMessage
-                    ?: "Firebase is not initialized in this build (missing app/google-services.json)."
-                _aiErrorBanner.value = configMsg
-                // Still execute local offline device controls so Voice & basic commands work without crashing
-                val fallbackResponse = TaskPlanner.planOffline(trimmed, detectedLang, _activeContextApp.value)
-                if (!fallbackResponse.contextApp.isNullOrBlank()) {
-                    _activeContextApp.value = fallbackResponse.contextApp
-                }
-                val fallbackPlan = TaskPlanner.buildPlan(
-                    command = trimmed,
-                    language = fallbackResponse.detectedLanguage,
-                    actions = fallbackResponse.actions,
-                    activeContextApp = fallbackResponse.contextApp ?: _activeContextApp.value
-                )
-                val replyText = if (fallbackPlan.steps.isNotEmpty()) {
+            } catch (e: GeminiApiException) {
+                Log.e(TAG, "Gemini API error (${e.kind}): ${e.message}")
+                val msg = e.message
+                _aiErrorBanner.value = msg
+                val useLocalFallback = e.kind == GeminiErrorKind.MISSING_KEY || e.kind == GeminiErrorKind.NETWORK_ERROR
+                val fallbackPlan = if (useLocalFallback) {
+                    val fb = TaskPlanner.planOffline(trimmed, detectedLang, _activeContextApp.value)
+                    if (!fb.contextApp.isNullOrBlank()) _activeContextApp.value = fb.contextApp
+                    TaskPlanner.buildPlan(trimmed, fb.detectedLanguage, fb.actions, fb.contextApp ?: _activeContextApp.value)
+                } else null
+                val replyText = if (fallbackPlan != null && fallbackPlan.steps.isNotEmpty()) {
                     _activeTaskPlan.value = fallbackPlan
-                    val summary = executeTaskPlanSteps(
-                        initialPlan = fallbackPlan,
-                        languageMode = prefs.languageMode,
-                        modelTier = prefs.aiModelTier,
-                        isOnline = false
-                    )
+                    val summary = executeTaskPlanSteps(fallbackPlan, prefs.languageMode, prefs.aiModelTier, isOnline = false)
                     buildString {
-                        append(fallbackResponse.replyText)
+                        append(msg)
                         if (summary.extractedDetails.isNotBlank()) {
                             append("\n\n")
                             append(summary.extractedDetails)
                         }
                     }
                 } else {
-                    configMsg
+                    msg
                 }
                 chatDao.insert(
                     ChatMessageEntity(
                         role = "assistant",
                         content = replyText,
                         detectedLanguage = detectedLang.displayLabel,
-                        verificationStatus = if (fallbackPlan.steps.isNotEmpty()) {
+                        verificationStatus = if (fallbackPlan != null && fallbackPlan.steps.isNotEmpty()) {
                             ActionVerificationStatus.ATTEMPTED.name
                         } else {
                             ActionVerificationStatus.FAILED.name
                         },
-                        actionSummary = "Firebase Config Missing (Local Fallback)"
+                        actionSummary = "Gemini API: ${e.kind.name}"
                     )
                 )
                 if (speakReply) {
-                    if (fallbackPlan.steps.isNotEmpty()) {
-                        voiceConversationManager.speakResponse(
-                            replyText = replyText,
-                            detectedLanguage = detectedLang,
-                            autoContinueAfterSpeaking = false
-                        )
+                    if (fallbackPlan != null && fallbackPlan.steps.isNotEmpty()) {
+                        voiceConversationManager.speakResponse(replyText, detectedLang, autoContinueAfterSpeaking = false)
                     } else {
-                        voiceConversationManager.reportError(configMsg)
+                        voiceConversationManager.reportError(msg)
                     }
                 }
             } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "NOVA AI inference timed out", e)
-                val msg = "NEHA AI timed out waiting for a response. Please check your connection and try again."
+                Log.e(TAG, "Neha inference timed out", e)
+                val msg = "Neha timed out waiting for Gemini API. Check your connection and try again."
                 _aiErrorBanner.value = msg
                 chatDao.insert(
                     ChatMessageEntity(
@@ -410,8 +496,8 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "NOVA AI command failed", e)
-                val msg = e.localizedMessage ?: "NEHA AI encountered an unexpected error."
+                Log.e(TAG, "Neha command failed", e)
+                val msg = e.localizedMessage ?: "Neha encountered an unexpected error."
                 _aiErrorBanner.value = msg
                 chatDao.insert(
                     ChatMessageEntity(

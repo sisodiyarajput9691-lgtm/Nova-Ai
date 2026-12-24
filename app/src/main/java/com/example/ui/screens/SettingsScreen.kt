@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,33 +11,54 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BatteryAlert
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import com.example.ai.FirebaseStatus
+import com.example.ai.GeminiConnectionStatus
 import com.example.data.local.AiModelTier
 import com.example.data.local.LanguageMode
 import com.example.data.local.NovaPreferences
@@ -45,11 +67,15 @@ import com.example.device.PermissionSnapshot
 import com.example.neha.GeminiLiveManager
 import com.example.neha.NehaRuntimeState
 import com.example.ui.components.NovaSurfaceCard
+import com.example.ui.theme.AlertCoral
+import com.example.ui.theme.AlertCoralContainer
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.NeuralIndigo
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.PrecisionEmerald
+import com.example.ui.theme.PrecisionEmeraldContainer
 import com.example.ui.theme.SignalAmber
+import com.example.ui.theme.SignalAmberContainer
 import com.example.voice.TtsVoiceOption
 import java.util.Locale
 
@@ -59,8 +85,15 @@ fun SettingsScreen(
     nehaState: NehaRuntimeState = NehaRuntimeState(),
     telemetry: DeviceTelemetry,
     permissions: PermissionSnapshot,
-    firebaseStatus: FirebaseStatus,
+    geminiStatus: GeminiConnectionStatus,
+    apiKeyPreview: String,
+    availableGeminiModels: List<String>,
     availableVoices: List<TtsVoiceOption>,
+    onSaveApiKey: (String) -> Unit,
+    onClearApiKey: () -> Unit,
+    onTestGeminiConnection: () -> Unit,
+    onFetchGeminiModels: () -> Unit,
+    onCustomRestModelChange: (String) -> Unit,
     onSelectLanguage: (LanguageMode) -> Unit,
     onSelectAiModel: (AiModelTier) -> Unit,
     onSelectLiveModel: (String) -> Unit = {},
@@ -79,6 +112,12 @@ fun SettingsScreen(
     onNavigateBack: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    var apiKeyInput by remember { mutableStateOf("") }
+    var showKey by remember { mutableStateOf(false) }
+    var customModelDraft by remember(preferences.customRestModel) {
+        mutableStateOf(preferences.customRestModel)
+    }
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
@@ -92,8 +131,129 @@ fun SettingsScreen(
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onBackground)
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("NEHA Settings & Diagnostics", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onBackground)
-                    Text("Dual wake word, Gemini Live, Telecom, and Vivo T2x 5G guidance", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Neha Settings & Diagnostics", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onBackground)
+                    Text("Direct Gemini API, wake word, Telecom, and Vivo T2x 5G guidance", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+
+        // Direct Google Gemini API Key (Encrypted in Android Keystore)
+        item {
+            NovaSurfaceCard(borderColor = ElectricCyan.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.Key, contentDescription = null, tint = ElectricCyan)
+                    Text("Direct Google Gemini API Key", style = MaterialTheme.typography.titleMedium)
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "Connects directly to Google's official Gemini REST & Live APIs. Your key is stored encrypted with Android Keystore (AES-256-GCM) and never committed or logged.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Connection status pill
+                val (statusBg, statusFg, statusText) = when (geminiStatus) {
+                    GeminiConnectionStatus.NotConfigured -> Triple(SignalAmberContainer, SignalAmber, "No API key saved — add your Google AI Studio key below.")
+                    GeminiConnectionStatus.Testing -> Triple(MaterialTheme.colorScheme.primaryContainer, ElectricCyan, "Contacting Google Gemini API…")
+                    is GeminiConnectionStatus.Connected -> Triple(PrecisionEmeraldContainer, PrecisionEmerald, geminiStatus.detail)
+                    is GeminiConnectionStatus.Failed -> Triple(AlertCoralContainer, AlertCoral, geminiStatus.message)
+                }
+                Surface(
+                    color = statusBg,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, statusFg.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        when (geminiStatus) {
+                            GeminiConnectionStatus.Testing -> CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = statusFg
+                            )
+                            is GeminiConnectionStatus.Connected -> Icon(Icons.Default.CheckCircle, contentDescription = null, tint = statusFg, modifier = Modifier.size(18.dp))
+                            is GeminiConnectionStatus.Failed -> Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = statusFg, modifier = Modifier.size(18.dp))
+                            GeminiConnectionStatus.NotConfigured -> Icon(Icons.Default.Info, contentDescription = null, tint = statusFg, modifier = Modifier.size(18.dp))
+                        }
+                        Text(statusText, style = MaterialTheme.typography.bodySmall, color = statusFg, modifier = Modifier.weight(1f))
+                    }
+                }
+
+                if (apiKeyPreview.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Saved key (encrypted): $apiKeyPreview",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                        color = PrecisionEmerald
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = apiKeyInput,
+                    onValueChange = { apiKeyInput = it },
+                    label = { Text(if (apiKeyPreview.isBlank()) "Enter Gemini API key" else "Replace Gemini API key") },
+                    placeholder = { Text("Paste key from Google AI Studio") },
+                    singleLine = true,
+                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showKey = !showKey }) {
+                            Icon(
+                                imageVector = if (showKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (showKey) "Hide key" else "Show key"
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("gemini_api_key_input")
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            onSaveApiKey(apiKeyInput)
+                            if (apiKeyInput.isNotBlank()) apiKeyInput = ""
+                        },
+                        enabled = apiKeyInput.isNotBlank() && geminiStatus !is GeminiConnectionStatus.Testing,
+                        modifier = Modifier.weight(1f).testTag("gemini_save_test_button")
+                    ) {
+                        Text("Save & Test")
+                    }
+                    OutlinedButton(
+                        onClick = onTestGeminiConnection,
+                        enabled = apiKeyPreview.isNotBlank() && geminiStatus !is GeminiConnectionStatus.Testing,
+                        modifier = Modifier.weight(1f).testTag("gemini_test_button")
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Test")
+                    }
+                }
+
+                if (apiKeyPreview.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = onFetchGeminiModels,
+                            enabled = geminiStatus !is GeminiConnectionStatus.Testing,
+                            modifier = Modifier.testTag("gemini_fetch_models_button")
+                        ) {
+                            Text("Fetch Available Models")
+                        }
+                        TextButton(
+                            onClick = onClearApiKey,
+                            modifier = Modifier.testTag("gemini_clear_key_button")
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = null, tint = AlertCoral, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Remove Key", color = AlertCoral)
+                        }
+                    }
                 }
             }
         }
@@ -152,16 +312,16 @@ fun SettingsScreen(
             }
         }
 
-        // Gemini Live Configuration (via existing Firebase AI Logic)
+        // Gemini Models (Direct REST + Live WebSocket)
         item {
             NovaSurfaceCard(borderColor = NeuralIndigo.copy(alpha = 0.45f), modifier = Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Default.Tune, contentDescription = null, tint = NeuralIndigo)
-                    Text("Gemini Live & AI Logic", style = MaterialTheme.typography.titleMedium)
+                    Text("Gemini Models & Voice", style = MaterialTheme.typography.titleMedium)
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    "Uses your existing Firebase AI Logic integration with App Check (zero hardcoded API keys).",
+                    "Choose models for direct Gemini Live voice sessions and direct REST chat/vision/planning.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -187,14 +347,48 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                Text("Chat / Vision / Brain Model", style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
+                Text("Chat / Vision / Brain Model Tier", style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
                 AiModelTier.entries.forEach { tier ->
                     FilterChip(
-                        selected = preferences.aiModelTier == tier,
-                        onClick = { onSelectAiModel(tier) },
+                        selected = preferences.customRestModel.isBlank() && preferences.aiModelTier == tier,
+                        onClick = {
+                            customModelDraft = ""
+                            onCustomRestModelChange("")
+                            onSelectAiModel(tier)
+                        },
                         label = { Text(tier.label) },
                         modifier = Modifier.fillMaxWidth(),
                     )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = customModelDraft,
+                    onValueChange = { customModelDraft = it },
+                    label = { Text("Custom REST model override (optional)") },
+                    placeholder = { Text(preferences.aiModelTier.modelId) },
+                    singleLine = true,
+                    trailingIcon = {
+                        TextButton(onClick = { onCustomRestModelChange(customModelDraft.trim()) }) {
+                            Text("Apply")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("gemini_custom_model_input")
+                )
+                if (availableGeminiModels.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("Models returned by Google API (${availableGeminiModels.size})", style = MaterialTheme.typography.labelSmall, color = PrecisionEmerald)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(availableGeminiModels.take(20)) { modelName ->
+                            FilterChip(
+                                selected = preferences.customRestModel == modelName,
+                                onClick = {
+                                    customModelDraft = modelName
+                                    onCustomRestModelChange(modelName)
+                                },
+                                label = { Text(modelName, style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -262,8 +456,8 @@ fun SettingsScreen(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "• Battery settings: Set NEHA AI to Unrestricted / Allow high background power usage, enable Autostart if shown, and lock NEHA AI in Recents.\n" +
-                        "• Screen-off listening: Works only while Android/Vivo keeps the microphone Foreground Service alive. Not possible when powered off; after reboot, tap NEHA's notification to resume.\n" +
+                    text = "• Battery settings: Set Neha to Unrestricted / Allow high background power usage, enable Autostart if shown, and lock Neha in Recents.\n" +
+                        "• Screen-off listening: Works only while Android/Vivo keeps the microphone Foreground Service alive. Not possible when powered off; after reboot, tap Neha's notification to resume.\n" +
                         "• Android 13–15 restricted settings: For sideloaded Accessibility Service, open App Info → ⋮ → Allow restricted settings first.\n" +
                         "• AI Call Conversation: Experimental speakerphone route; Android blocks third-party apps from direct internal cellular downlink audio capture.",
                     style = MaterialTheme.typography.bodySmall,
@@ -290,7 +484,13 @@ fun SettingsScreen(
                 DiagnosticRow("Battery", if (telemetry.batteryPercent >= 0) "${telemetry.batteryPercent}% (${if (telemetry.isCharging) "Charging" else "Battery"})" else "Unknown")
                 DiagnosticRow("Network", telemetry.networkStatus)
                 DiagnosticRow("App Version", telemetry.appVersion)
-                DiagnosticRow("Firebase AI Logic", if (firebaseStatus.isInitialized) firebaseStatus.detail else "Not Ready — ${firebaseStatus.detail}")
+                val apiSummary = when (geminiStatus) {
+                    GeminiConnectionStatus.NotConfigured -> "No API Key Saved"
+                    GeminiConnectionStatus.Testing -> "Testing…"
+                    is GeminiConnectionStatus.Connected -> "Ready (${geminiStatus.verifiedModel})"
+                    is GeminiConnectionStatus.Failed -> "Error (${geminiStatus.kind.name})"
+                }
+                DiagnosticRow("Direct Gemini API", apiSummary)
                 DiagnosticRow("Default Dialer Role", if (permissions.defaultDialerHeld) "Held (InCallService)" else "Not Default")
                 DiagnosticRow("Accessibility", if (permissions.accessibilityEnabled) "Enabled" else "Off")
                 DiagnosticRow("Notification Access", if (permissions.notificationListenerEnabled) "Enabled" else "Off")

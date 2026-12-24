@@ -1,4 +1,4 @@
-name: Build NEHA AI Debug APK
+name: Build Neha Release APK
 
 on:
   push:
@@ -10,12 +10,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-debug-apk-${{ github.ref }}
+  group: neha-release-apk-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build-debug-apk:
-    name: Build Debug APK
+  build-release-apk:
+    name: Build Release APK
     runs-on: ubuntu-latest
 
     steps:
@@ -36,7 +36,16 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare Gradle wrapper and debug keystore
+      - name: Guard against Firebase AI Logic and App Check regressions
+        run: |
+          if grep -rnE "com\.google\.firebase|AppCheck|DebugAppCheckProviderFactory|RecaptchaAppCheckProviderFactory|google-services|firebase_applet_config" \
+            app/src app/build.gradle.kts build.gradle.kts gradle/libs.versions.toml settings.gradle.kts; then
+            echo "::error::Obsolete Firebase or App Check reference found!"
+            exit 1
+          fi
+          echo "Verified zero Firebase AI Logic / App Check references."
+
+      - name: Prepare Gradle wrapper and signing keystore
         run: |
           chmod +x gradlew
           if [ ! -f debug.keystore ]; then
@@ -55,22 +64,12 @@ jobs:
             fi
           fi
 
-      - name: Verify Firebase google-services.json
-        env:
-          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+      - name: Generate 3D N launcher icons and splash emblem
         run: |
-          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
-          fi
-          if [ ! -f app/google-services.json ]; then
-            echo "::error::Missing app/google-services.json! Commit app/google-services.json or add it as GitHub Secret GOOGLE_SERVICES_JSON_BASE64."
-            exit 1
-          fi
-          if ! grep -q '"com.aistudio.novaai.kxrqvn"' app/google-services.json; then
-            echo "::error::app/google-services.json does not contain package_name com.aistudio.novaai.kxrqvn."
-            exit 1
-          fi
-          echo "Verified app/google-services.json for com.aistudio.novaai.kxrqvn"
+          pip install --quiet pillow sentencepiece
+          python3 scripts/generate_launcher_icons.py
+          echo "Generating icons and verifying files:"
+          ls -lh app/src/main/res/mipmap-xxxhdpi/ app/src/main/res/drawable-nodpi/ app/src/main/res/drawable/img_nova_icon_clean.png
 
       - name: Download Sherpa-ONNX 2.0.4 AAR and KWS mobile model
         run: |
@@ -90,7 +89,6 @@ jobs:
 
       - name: Generate and verify dual wake-word keywords ("Hey Neha" & "Neha")
         run: |
-          pip install --quiet sentencepiece
           python3 scripts/generate_keywords.py \
             --bpe-model app/src/main/assets/kws/bpe.model \
             --tokens app/src/main/assets/kws/tokens.txt \
@@ -104,34 +102,44 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Run NEHA AI unit tests
-        run: ./gradlew :app:testDebugUnitTest --tests "com.example.NovaBrainUnitTest" --tests "com.example.NehaCoreUnitTest" --tests "com.example.NovaRobolectricTest" --stacktrace
+      - name: Run Neha unit and Robolectric tests
+        run: ./gradlew :app:testDebugUnitTest --tests "com.example.NovaBrainUnitTest" --tests "com.example.NehaCoreUnitTest" --tests "com.example.NovaRobolectricTest" --tests "com.example.ExampleRobolectricTest" --stacktrace
 
-      - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+      - name: Build Release APK
+        run: ./gradlew :app:assembleRelease --stacktrace
 
-      - name: Verify Firebase resources, KWS assets, and stage APK artifact
+      - name: Verify APK branding, N icons, KWS assets, zero Firebase, and stage artifact
         run: |
-          VALUES_XML="app/build/intermediates/packaged_res/debug/packageDebugResources/values/values.xml"
-          if [ ! -f "$VALUES_XML" ] || ! grep -q 'name="google_app_id"' "$VALUES_XML"; then
-            echo "::error::Firebase google_app_id was not merged into packaged resources."
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "::error::Release APK was not generated at $APK_PATH"
             exit 1
           fi
-          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-          if [ ! -f "$APK_PATH" ]; then
-            echo "::error::Debug APK was not generated at $APK_PATH"
+          VALUES_XML="app/build/intermediates/packaged_res/release/packageReleaseResources/values/values.xml"
+          if [ -f "$VALUES_XML" ] && grep -q 'name="google_app_id"' "$VALUES_XML"; then
+            echo "::error::Unexpected Firebase google_app_id found in release resources!"
             exit 1
           fi
           unzip -l "$APK_PATH" | grep -q "assets/kws/keywords.txt"
           unzip -l "$APK_PATH" | grep -q "assets/kws/keywords_template.txt"
           unzip -l "$APK_PATH" | grep -q "lib/arm64-v8a/libsherpa-onnx-jni.so"
-          cp "$APK_PATH" app/build/outputs/apk/debug/neha-ai-debug.apk
-          ls -lh app/build/outputs/apk/debug/neha-ai-debug.apk
+          AAPT2="$(find "$ANDROID_HOME/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$AAPT2" ]; then
+            "$AAPT2" dump badging "$APK_PATH" | grep -E "package:|application-label:|launchable-activity:|native-code:"
+            "$AAPT2" dump badging "$APK_PATH" | grep -q "application-label:'Neha'"
+            "$AAPT2" dump resources "$APK_PATH" | grep -q "ic_neha_n_adaptive_fg"
+            echo "Verified application-label='Neha' and ic_neha_n_adaptive_fg inside release APK."
+          else
+            unzip -l "$APK_PATH" | grep -q "ic_neha_n_adaptive_fg.png"
+            unzip -l "$APK_PATH" | grep -q "mipmap-xxxhdpi"
+          fi
+          cp "$APK_PATH" app/build/outputs/apk/release/neha-release.apk
+          ls -lh app/build/outputs/apk/release/neha-release.apk
 
-      - name: Upload NEHA AI Debug APK artifact
+      - name: Upload Neha Release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: neha-ai-debug-apk
-          path: app/build/outputs/apk/debug/neha-ai-debug.apk
+          name: neha-release-apk
+          path: app/build/outputs/apk/release/neha-release.apk
           if-no-files-found: error
           retention-days: 30

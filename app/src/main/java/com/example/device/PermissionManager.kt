@@ -19,8 +19,8 @@ import android.provider.Settings
 import android.telecom.TelecomManager
 import android.view.accessibility.AccessibilityManager
 import androidx.core.content.ContextCompat
-import com.example.ai.FirebaseInitDiagnostics
 import com.example.automation.NovaAccessibilityService
+import com.example.data.local.SecureKeyStore
 import com.example.neha.NehaAssistantState
 import com.example.notifications.NehaNotificationListenerService
 
@@ -37,7 +37,7 @@ data class PermissionSnapshot(
     val ignoringBatteryOptimizations: Boolean = false,
     val foregroundServiceRunning: Boolean = false,
     val internetConnected: Boolean = false,
-    val geminiFirebaseReady: Boolean = false,
+    val geminiApiKeyConfigured: Boolean = false,
 )
 
 class PermissionManager(private val context: Context) {
@@ -74,8 +74,8 @@ class PermissionManager(private val context: Context) {
         val online = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
             ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
 
-        val firebaseReady = runCatching {
-            FirebaseInitDiagnostics.inspect(context).isInitialized
+        val hasApiKey = runCatching {
+            SecureKeyStore(context).hasApiKey()
         }.getOrDefault(false)
 
         return PermissionSnapshot(
@@ -91,7 +91,7 @@ class PermissionManager(private val context: Context) {
             ignoringBatteryOptimizations = ignoringBattery,
             foregroundServiceRunning = NehaAssistantState.state.value.isServiceRunning,
             internetConnected = online,
-            geminiFirebaseReady = firebaseReady,
+            geminiApiKeyConfigured = hasApiKey,
         )
     }
 

@@ -201,7 +201,7 @@ object CallController {
         }
         return ExecutionResult(
             status = ActionVerificationStatus.AWAITING_PERMISSION,
-            message = "Set NEHA AI as Default Dialer (or grant Answer Phone Calls) to answer incoming calls by voice.",
+            message = "Set Neha as Default Dialer (or grant Answer Phone Calls) to answer incoming calls by voice.",
             permissionAction = "DIALER",
         )
     }
@@ -230,7 +230,7 @@ object CallController {
         }
         return ExecutionResult(
             status = ActionVerificationStatus.AWAITING_PERMISSION,
-            message = "Set NEHA AI as Default Dialer or grant Phone permissions to reject/end calls.",
+            message = "Set Neha as Default Dialer or grant Phone permissions to reject/end calls.",
             permissionAction = "DIALER",
         )
     }

@@ -98,7 +98,9 @@ fun NovaApp(viewModel: NovaViewModel) {
     val callState by viewModel.callState.collectAsStateWithLifecycle()
     val availableVoices by viewModel.availableVoices.collectAsStateWithLifecycle()
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
-    val firebaseStatus by viewModel.firebaseStatus.collectAsStateWithLifecycle()
+    val geminiStatus by viewModel.geminiStatus.collectAsStateWithLifecycle()
+    val apiKeyPreview by viewModel.apiKeyPreview.collectAsStateWithLifecycle()
+    val availableGeminiModels by viewModel.availableGeminiModels.collectAsStateWithLifecycle()
     val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
     val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
     val activePlan by viewModel.activeTaskPlan.collectAsStateWithLifecycle()
@@ -379,8 +381,15 @@ fun NovaApp(viewModel: NovaViewModel) {
                             nehaState = nehaRuntimeState,
                             telemetry = telemetry,
                             permissions = permissions,
-                            firebaseStatus = firebaseStatus,
+                            geminiStatus = geminiStatus,
+                            apiKeyPreview = apiKeyPreview,
+                            availableGeminiModels = availableGeminiModels,
                             availableVoices = availableVoices,
+                            onSaveApiKey = viewModel::saveAndTestGeminiApiKey,
+                            onClearApiKey = viewModel::clearGeminiApiKey,
+                            onTestGeminiConnection = viewModel::testGeminiConnection,
+                            onFetchGeminiModels = viewModel::fetchAvailableGeminiModels,
+                            onCustomRestModelChange = viewModel::setCustomRestModel,
                             onSelectLanguage = viewModel::setLanguageMode,
                             onSelectAiModel = viewModel::setAiModelTier,
                             onSelectLiveModel = viewModel::setLiveModelName,

@@ -122,7 +122,7 @@ fun ChatScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "NEHA AI Chat",
+                    text = "Neha Chat",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -395,7 +395,7 @@ private fun ChatBubbleItem(message: ChatMessageEntity) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = if (isUser) "You" else "NEHA AI",
+                        text = if (isUser) "You" else "Neha",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = if (isUser) ElectricCyan else NeuralIndigo
