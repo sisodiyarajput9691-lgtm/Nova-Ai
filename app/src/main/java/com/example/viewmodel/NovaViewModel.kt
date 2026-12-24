@@ -56,6 +56,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -942,9 +943,13 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { storageManager.setLiveVoiceName(voiceName) }
     }
 
+    private var kwsReloadJob: Job? = null
+
     fun setWakeSensitivity(heyNehaThreshold: Float, nehaThreshold: Float, boost: Float) {
-        viewModelScope.launch {
+        kwsReloadJob?.cancel()
+        kwsReloadJob = viewModelScope.launch {
             storageManager.setWakeSensitivity(heyNehaThreshold, nehaThreshold, boost)
+            delay(350L)
             if (NehaAssistantState.state.value.isStandbyEnabled && !NehaAssistantState.state.value.isGeminiLiveConnected) {
                 NehaVoiceService.sendAction(getApplication(), NehaVoiceService.ACTION_RELOAD_KWS)
             }

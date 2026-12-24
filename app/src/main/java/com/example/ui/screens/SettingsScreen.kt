@@ -317,22 +317,28 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                Text(String.format(Locale.US, "\"Hey Neha\" threshold: %.2f", preferences.heyNehaThreshold), style = MaterialTheme.typography.labelLarge)
+                var heyNehaSlider by remember(preferences.heyNehaThreshold) { androidx.compose.runtime.mutableFloatStateOf(preferences.heyNehaThreshold) }
+                var nehaSlider by remember(preferences.nehaThreshold) { androidx.compose.runtime.mutableFloatStateOf(preferences.nehaThreshold) }
+                var boostSlider by remember(preferences.wakeBoostScore) { androidx.compose.runtime.mutableFloatStateOf(preferences.wakeBoostScore) }
+                Text(String.format(Locale.US, "\"Hey Neha\" threshold: %.2f", heyNehaSlider), style = MaterialTheme.typography.labelLarge)
                 Slider(
-                    value = preferences.heyNehaThreshold,
-                    onValueChange = { onWakeSensitivityChange(it, preferences.nehaThreshold, preferences.wakeBoostScore) },
-                    valueRange = 0.12f..0.55f,
+                    value = heyNehaSlider,
+                    onValueChange = { heyNehaSlider = it },
+                    onValueChangeFinished = { onWakeSensitivityChange(heyNehaSlider, nehaSlider, boostSlider) },
+                    valueRange = 0.10f..0.55f,
                 )
-                Text(String.format(Locale.US, "\"Neha\" threshold (stricter): %.2f", preferences.nehaThreshold), style = MaterialTheme.typography.labelLarge)
+                Text(String.format(Locale.US, "\"Neha\" threshold (stricter): %.2f", nehaSlider), style = MaterialTheme.typography.labelLarge)
                 Slider(
-                    value = preferences.nehaThreshold,
-                    onValueChange = { onWakeSensitivityChange(preferences.heyNehaThreshold, it, preferences.wakeBoostScore) },
-                    valueRange = 0.18f..0.65f,
+                    value = nehaSlider,
+                    onValueChange = { nehaSlider = it },
+                    onValueChangeFinished = { onWakeSensitivityChange(heyNehaSlider, nehaSlider, boostSlider) },
+                    valueRange = 0.15f..0.65f,
                 )
-                Text(String.format(Locale.US, "Keyword boost score: %.2f", preferences.wakeBoostScore), style = MaterialTheme.typography.labelLarge)
+                Text(String.format(Locale.US, "Keyword boost score: %.2f", boostSlider), style = MaterialTheme.typography.labelLarge)
                 Slider(
-                    value = preferences.wakeBoostScore,
-                    onValueChange = { onWakeSensitivityChange(preferences.heyNehaThreshold, preferences.nehaThreshold, it) },
+                    value = boostSlider,
+                    onValueChange = { boostSlider = it },
+                    onValueChangeFinished = { onWakeSensitivityChange(heyNehaSlider, nehaSlider, boostSlider) },
                     valueRange = 1.0f..2.6f,
                 )
                 Row(

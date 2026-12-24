@@ -330,7 +330,23 @@ class NehaVoiceService : Service() {
 
             ACTION_RELOAD_KWS -> {
                 if (standbyEnabled && !pausedByUser && !liveActive && !pausedForCall) {
-                    startOfflineWakeWord(allowResetCircuit = true)
+                    if (wakeJob?.isActive == true) {
+                        // Hot-swap only the OnlineStream thresholds in :kws without restarting AudioRecord.
+                        scope.launch {
+                            val prefs = currentPrefs
+                            val ok = wakeWordClient.ensureInitialized(
+                                heyNehaThreshold = prefs.heyNehaThreshold,
+                                nehaThreshold = prefs.nehaThreshold,
+                                boostScore = prefs.wakeBoostScore,
+                                allowResetCircuit = true,
+                            )
+                            if (ok) {
+                                NehaAssistantState.log("WakeWord", "Updated wake-word sensitivity live")
+                            }
+                        }
+                    } else {
+                        startOfflineWakeWord(allowResetCircuit = true)
+                    }
                 }
             }
         }

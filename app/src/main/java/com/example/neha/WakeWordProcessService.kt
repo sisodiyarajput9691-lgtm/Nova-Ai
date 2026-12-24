@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 
@@ -19,6 +20,7 @@ class WakeWordProcessService : Service() {
 
     private lateinit var workerThread: HandlerThread
     private lateinit var workerHandler: Handler
+    private lateinit var incomingHandler: Handler
     private lateinit var incomingMessenger: Messenger
     private var engine: WakeWordEngine? = null
 
@@ -36,7 +38,23 @@ class WakeWordProcessService : Service() {
                 }
             }
         }
-        incomingMessenger = Messenger(workerHandler)
+        // Coalesce rapid MSG_INIT requests so slider drags never build up a reload backlog.
+        incomingHandler = object : Handler(Looper.getMainLooper()) {
+            override fun handleMessage(msg: Message) {
+                val copy = Message.obtain().apply { copyFrom(msg) }
+                when (copy.what) {
+                    MSG_INIT -> {
+                        workerHandler.removeMessages(MSG_INIT)
+                        workerHandler.sendMessage(copy)
+                    }
+                    MSG_FEED_PCM -> {
+                        workerHandler.sendMessage(copy)
+                    }
+                    else -> workerHandler.sendMessage(copy)
+                }
+            }
+        }
+        incomingMessenger = Messenger(incomingHandler)
     }
 
     override fun onBind(intent: Intent?): IBinder = incomingMessenger.binder
@@ -132,6 +150,9 @@ class WakeWordProcessService : Service() {
     }
 
     override fun onDestroy() {
+        if (::incomingHandler.isInitialized) {
+            incomingHandler.removeCallbacksAndMessages(null)
+        }
         if (::workerHandler.isInitialized) {
             workerHandler.removeCallbacksAndMessages(null)
         }

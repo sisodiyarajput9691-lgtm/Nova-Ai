@@ -28,9 +28,10 @@ class GeminiApiException(
     val httpCode: Int = 0,
     val modelName: String = "",
     override val message: String,
+    val isTimeout: Boolean = false,
 ) : RuntimeException(message) {
     val isTransient: Boolean
-        get() = kind == GeminiErrorKind.QUOTA_EXCEEDED || kind == GeminiErrorKind.SERVER_ERROR
+        get() = kind == GeminiErrorKind.QUOTA_EXCEEDED || kind == GeminiErrorKind.SERVER_ERROR || isTimeout
 }
 
 sealed interface GeminiConnectionStatus {
@@ -96,6 +97,12 @@ object GeminiRestClient {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(35, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val probeClient: OkHttpClient by lazy {
+        httpClient.newBuilder()
+            .readTimeout(18, TimeUnit.SECONDS)
             .build()
     }
 
@@ -171,6 +178,7 @@ object GeminiRestClient {
                         model = candidate,
                         userText = "OK",
                         maxOutputTokens = 16,
+                        clientOverride = probeClient,
                     )
                     val isFallback = candidate != cleanPreferred
                     val detail = if (!isFallback) {
@@ -186,18 +194,22 @@ object GeminiRestClient {
                     )
                 } catch (e: GeminiApiException) {
                     lastError = e
-                    if (e.kind == GeminiErrorKind.INVALID_KEY || e.kind == GeminiErrorKind.NETWORK_ERROR) {
+                    if (e.kind == GeminiErrorKind.INVALID_KEY || (e.kind == GeminiErrorKind.NETWORK_ERROR && !e.isTimeout)) {
                         return@withContext GeminiConnectionStatus.Failed(
                             kind = e.kind,
                             message = e.message,
                             availableModels = models,
                         )
                     }
-                    if (e.isTransient && attempt < retries) {
+                    if (e.isTransient && !e.isTimeout && attempt < retries) {
                         delay(1200L)
                         continue
                     }
-                    val codeLabel = if (e.httpCode > 0) "HTTP ${e.httpCode}" else e.kind.name
+                    val codeLabel = when {
+                        e.isTimeout -> "timeout"
+                        e.httpCode > 0 -> "HTTP ${e.httpCode}"
+                        else -> e.kind.name
+                    }
                     transientErrors.add("$candidate ($codeLabel)")
                     break
                 }
@@ -228,6 +240,7 @@ object GeminiRestClient {
         imageBase64Jpeg: String? = null,
         responseSchema: JSONObject? = null,
         maxOutputTokens: Int = 2048,
+        clientOverride: OkHttpClient? = null,
     ): String = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
         if (cleanKey.isEmpty()) {
@@ -259,7 +272,7 @@ object GeminiRestClient {
             .build()
 
         try {
-            httpClient.newCall(req).execute().use { resp ->
+            (clientOverride ?: httpClient).newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     throw classifyHttpError(resp.code, body, cleanModel)
@@ -269,10 +282,13 @@ object GeminiRestClient {
         } catch (e: GeminiApiException) {
             throw e
         } catch (e: IOException) {
+            val timedOut = e is java.io.InterruptedIOException ||
+                (e.message?.contains("timeout", ignoreCase = true) == true)
             throw GeminiApiException(
                 GeminiErrorKind.NETWORK_ERROR,
                 modelName = cleanModel,
-                message = "Network error reaching Gemini API: ${e.message ?: "connection failed"}."
+                message = "Network error reaching Gemini API: ${e.message ?: "connection failed"}.",
+                isTimeout = timedOut,
             )
         }
     }

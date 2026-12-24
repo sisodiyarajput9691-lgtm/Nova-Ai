@@ -14,17 +14,23 @@ except ImportError as exc:
 # Default per-phrase thresholds give standalone "Neha" a stricter threshold to reduce false wakes.
 WAKE_PHRASES = [
     # (phrase, default_boost, default_threshold, label)
-    ("HEY NEHA", 1.80, 0.25, "HEY_NEHA"),
-    ("HEY NEEHA", 1.80, 0.25, "HEY_NEHA"),
-    ("HEY NAYHA", 1.80, 0.25, "HEY_NEHA"),
-    ("HEY NEYA", 1.65, 0.27, "HEY_NEHA"),
-    ("HAY NEHA", 1.65, 0.27, "HEY_NEHA"),
-    ("HI NEHA", 1.70, 0.26, "HEY_NEHA"),
+    ("HEY NEHA", 2.10, 0.20, "HEY_NEHA"),
+    ("HEY NEEHA", 2.10, 0.20, "HEY_NEHA"),
+    ("HEY NAYHA", 2.10, 0.20, "HEY_NEHA"),
+    ("HEY NEYA", 2.00, 0.22, "HEY_NEHA"),
+    ("HEY NAYA", 2.00, 0.22, "HEY_NEHA"),
+    ("HEY NIYA", 1.95, 0.22, "HEY_NEHA"),
+    ("HEY NIA", 1.90, 0.24, "HEY_NEHA"),
+    ("HAY NEHA", 2.00, 0.22, "HEY_NEHA"),
+    ("HI NEHA", 2.00, 0.22, "HEY_NEHA"),
     # Standalone "Neha"
-    ("NEHA", 1.50, 0.34, "NEHA"),
-    ("NEEHA", 1.50, 0.34, "NEHA"),
-    ("NAYHA", 1.50, 0.35, "NEHA"),
-    ("NEHAA", 1.45, 0.35, "NEHA"),
+    ("NEHA", 1.85, 0.26, "NEHA"),
+    ("NEEHA", 1.85, 0.26, "NEHA"),
+    ("NAYHA", 1.85, 0.27, "NEHA"),
+    ("NEHAA", 1.80, 0.27, "NEHA"),
+    ("NEYA", 1.80, 0.28, "NEHA"),
+    ("NAYA", 1.80, 0.28, "NEHA"),
+    ("NIYA", 1.75, 0.29, "NEHA"),
 ]
 
 

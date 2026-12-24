@@ -1,6 +1,7 @@
 package com.example.neha
 
 import android.content.Context
+import android.util.Log
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.KeywordSpotter
 import com.k2fsa.sherpa.onnx.KeywordSpotterConfig
@@ -50,6 +51,44 @@ class WakeWordEngine(private val context: Context) {
             return true
         }
 
+        // Fast path: when only thresholds/boost changed, keep the loaded ONNX model
+        // and replace only the lightweight OnlineStream (~3ms instead of ~3.4s!).
+        val existingSpotter = spotter
+        if (existingSpotter != null) {
+            return try {
+                val dynamicKeywords = buildDynamicKeywordsFromTemplate(hTh, nTh, boost)
+                val newStream = if (dynamicKeywords.isNotBlank()) {
+                    runCatching { existingSpotter.createStream(dynamicKeywords) }.getOrNull()
+                        ?: existingSpotter.createStream("")
+                } else {
+                    existingSpotter.createStream("")
+                }
+                val oldStream = stream
+                stream = newStream
+                runCatching { oldStream?.release() }
+                lastHeyNehaThreshold = hTh
+                lastNehaThreshold = nTh
+                lastBoostScore = boost
+                Log.i(
+                    "Neha/WakeWord",
+                    String.format(
+                        Locale.US,
+                        "KWS stream updated in-place (Hey Neha th=%.2f, Neha th=%.2f, boost=%.2f)",
+                        hTh, nTh, boost,
+                    )
+                )
+                true
+            } catch (e: Throwable) {
+                NehaCrashLogger.recordNonFatal(context, "WakeWord", "Stream refresh failed; reloading model", e)
+                release()
+                loadFullSpotter(hTh, nTh, boost)
+            }
+        }
+
+        return loadFullSpotter(hTh, nTh, boost)
+    }
+
+    private fun loadFullSpotter(hTh: Float, nTh: Float, boost: Float): Boolean {
         release()
 
         return try {
@@ -89,16 +128,13 @@ class WakeWordEngine(private val context: Context) {
             lastHeyNehaThreshold = hTh
             lastNehaThreshold = nTh
             lastBoostScore = boost
-            NehaAssistantState.log(
-                "WakeWord",
-                String.format(
-                    Locale.US,
-                    "Dual KWS ready (Hey Neha th=%.2f, Neha th=%.2f, boost=%.2f)",
-                    hTh,
-                    nTh,
-                    boost,
-                )
+            val msg = String.format(
+                Locale.US,
+                "Dual KWS ready (Hey Neha th=%.2f, Neha th=%.2f, boost=%.2f)",
+                hTh, nTh, boost,
             )
+            Log.i("Neha/WakeWord", msg)
+            NehaAssistantState.log("WakeWord", msg)
             true
         } catch (e: Throwable) {
             NehaCrashLogger.recordNonFatal(context, "WakeWord", "Failed to load KWS model", e)
@@ -140,6 +176,7 @@ class WakeWordEngine(private val context: Context) {
                         lastTriggerMs = now
                         val tag = result.keyword.trim()
                         val display = if (tag.equals("HEY_NEHA", ignoreCase = true)) "Hey Neha" else "Neha"
+                        Log.i("Neha/WakeWord", "DETECTED wake phrase: $display (tag=$tag)")
                         return WakeDetection(rawTag = tag, displayPhrase = display)
                     }
                 }

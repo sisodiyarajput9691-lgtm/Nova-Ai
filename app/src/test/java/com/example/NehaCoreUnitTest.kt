@@ -170,6 +170,14 @@ class NehaCoreUnitTest {
         val serverErr = GeminiRestClient.classifyHttpError(503, """{"error":{"message":"Service unavailable"}}""")
         assertEquals(GeminiErrorKind.SERVER_ERROR, serverErr.kind)
         assertTrue(serverErr.isTransient)
+
+        val timeoutErr = com.example.ai.GeminiApiException(
+            kind = GeminiErrorKind.NETWORK_ERROR,
+            modelName = "gemini-3.8-flash",
+            message = "Network error reaching Gemini API: timeout.",
+            isTimeout = true,
+        )
+        assertTrue(timeoutErr.isTransient)
     }
 
     @Test
