@@ -84,6 +84,7 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
         context = application,
         keyStore = secureKeyStore,
         customModelProvider = { preferences.value.customRestModel },
+        discoveredModelsProvider = { _availableGeminiModels.value },
     )
     val screenUnderstandingManager = ScreenUnderstandingManager(application, aiEngine)
     val automationManager = AutomationManager(
@@ -239,14 +240,26 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val targetModel = preferences.value.customRestModel.ifBlank { preferences.value.aiModelTier.modelId }
-        _geminiStatus.value = GeminiConnectionStatus.Testing
+        _geminiStatus.value = GeminiConnectionStatus.Testing("Contacting Google Gemini API…")
         viewModelScope.launch {
-            val result = GeminiRestClient.testConnection(key, targetModel)
+            val result = GeminiRestClient.testConnection(
+                apiKey = key,
+                preferredModel = targetModel,
+                onProgress = { msg -> _geminiStatus.value = GeminiConnectionStatus.Testing(msg) },
+            )
             _geminiStatus.value = result
             when (result) {
                 is GeminiConnectionStatus.Connected -> {
                     _availableGeminiModels.value = result.availableModels
-                    _toastMessage.value = "Gemini API connected!"
+                    _toastMessage.value = if (result.fallbackFromModel != null) {
+                        "Key valid! Verified '${result.verifiedModel}' ('${result.fallbackFromModel}' was busy)."
+                    } else {
+                        "Gemini API connected (${result.verifiedModel})!"
+                    }
+                }
+                is GeminiConnectionStatus.KeyValidBusy -> {
+                    _availableGeminiModels.value = result.availableModels
+                    _toastMessage.value = "Key is valid, but Google models are busy (HTTP 503)."
                 }
                 is GeminiConnectionStatus.Failed -> {
                     if (result.availableModels.isNotEmpty()) {
@@ -266,7 +279,7 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
             _toastMessage.value = "Save a Gemini API key first."
             return
         }
-        _geminiStatus.value = GeminiConnectionStatus.Testing
+        _geminiStatus.value = GeminiConnectionStatus.Testing("Loading models from Google API…")
         viewModelScope.launch {
             try {
                 val models = GeminiRestClient.listGenerateContentModels(key)
@@ -275,7 +288,7 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
                 _geminiStatus.value = GeminiConnectionStatus.Connected(
                     verifiedModel = current,
                     availableModels = models,
-                    detail = "Loaded ${models.size} Gemini models from Google API",
+                    detail = "Key valid! Loaded ${models.size} text models from Google API. Tap Test to verify generation.",
                 )
             } catch (e: GeminiApiException) {
                 _geminiStatus.value = GeminiConnectionStatus.Failed(e.kind, e.message)

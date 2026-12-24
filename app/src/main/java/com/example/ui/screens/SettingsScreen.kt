@@ -153,10 +153,18 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 // Connection status pill
+                val activeRestModel = preferences.customRestModel.ifBlank { preferences.aiModelTier.modelId }
                 val (statusBg, statusFg, statusText) = when (geminiStatus) {
                     GeminiConnectionStatus.NotConfigured -> Triple(SignalAmberContainer, SignalAmber, "No API key saved — add your Google AI Studio key below.")
-                    GeminiConnectionStatus.Testing -> Triple(MaterialTheme.colorScheme.primaryContainer, ElectricCyan, "Contacting Google Gemini API…")
-                    is GeminiConnectionStatus.Connected -> Triple(PrecisionEmeraldContainer, PrecisionEmerald, geminiStatus.detail)
+                    is GeminiConnectionStatus.Testing -> Triple(MaterialTheme.colorScheme.primaryContainer, ElectricCyan, geminiStatus.detail)
+                    is GeminiConnectionStatus.Connected -> {
+                        if (geminiStatus.fallbackFromModel != null) {
+                            Triple(SignalAmberContainer, SignalAmber, geminiStatus.detail)
+                        } else {
+                            Triple(PrecisionEmeraldContainer, PrecisionEmerald, geminiStatus.detail)
+                        }
+                    }
+                    is GeminiConnectionStatus.KeyValidBusy -> Triple(SignalAmberContainer, SignalAmber, geminiStatus.message)
                     is GeminiConnectionStatus.Failed -> Triple(AlertCoralContainer, AlertCoral, geminiStatus.message)
                 }
                 Surface(
@@ -171,16 +179,47 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         when (geminiStatus) {
-                            GeminiConnectionStatus.Testing -> CircularProgressIndicator(
+                            is GeminiConnectionStatus.Testing -> CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
                                 color = statusFg
                             )
                             is GeminiConnectionStatus.Connected -> Icon(Icons.Default.CheckCircle, contentDescription = null, tint = statusFg, modifier = Modifier.size(18.dp))
+                            is GeminiConnectionStatus.KeyValidBusy -> Icon(Icons.Default.Info, contentDescription = null, tint = statusFg, modifier = Modifier.size(18.dp))
                             is GeminiConnectionStatus.Failed -> Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = statusFg, modifier = Modifier.size(18.dp))
                             GeminiConnectionStatus.NotConfigured -> Icon(Icons.Default.Info, contentDescription = null, tint = statusFg, modifier = Modifier.size(18.dp))
                         }
                         Text(statusText, style = MaterialTheme.typography.bodySmall, color = statusFg, modifier = Modifier.weight(1f))
+                    }
+                }
+
+                if (geminiStatus is GeminiConnectionStatus.Connected && geminiStatus.fallbackFromModel != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = {
+                            customModelDraft = geminiStatus.verifiedModel
+                            onCustomRestModelChange(geminiStatus.verifiedModel)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Use verified model: ${geminiStatus.verifiedModel}")
+                    }
+                }
+
+                if (availableGeminiModels.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("Available models (${availableGeminiModels.size}) — tap to select:", style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(availableGeminiModels.take(20)) { modelName ->
+                            FilterChip(
+                                selected = activeRestModel == modelName,
+                                onClick = {
+                                    customModelDraft = modelName
+                                    onCustomRestModelChange(modelName)
+                                },
+                                label = { Text(modelName, style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
                     }
                 }
 
@@ -190,6 +229,11 @@ fun SettingsScreen(
                         text = "Saved key (encrypted): $apiKeyPreview",
                         style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
                         color = PrecisionEmerald
+                    )
+                    Text(
+                        text = "Active model to test: $activeRestModel (auto-fallback enabled)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
@@ -486,8 +530,9 @@ fun SettingsScreen(
                 DiagnosticRow("App Version", telemetry.appVersion)
                 val apiSummary = when (geminiStatus) {
                     GeminiConnectionStatus.NotConfigured -> "No API Key Saved"
-                    GeminiConnectionStatus.Testing -> "Testing…"
+                    is GeminiConnectionStatus.Testing -> "Testing…"
                     is GeminiConnectionStatus.Connected -> "Ready (${geminiStatus.verifiedModel})"
+                    is GeminiConnectionStatus.KeyValidBusy -> "Key Valid (Servers Busy / 503)"
                     is GeminiConnectionStatus.Failed -> "Error (${geminiStatus.kind.name})"
                 }
                 DiagnosticRow("Direct Gemini API", apiSummary)

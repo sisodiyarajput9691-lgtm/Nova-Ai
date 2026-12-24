@@ -12,6 +12,7 @@ import com.example.data.local.MemoryEntity
 import com.example.data.local.RecurrenceType
 import com.example.data.local.SecureKeyStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -56,6 +57,7 @@ class DirectGeminiAIEngine(
     context: Context,
     private val keyStore: SecureKeyStore = SecureKeyStore(context),
     private val customModelProvider: () -> String = { "" },
+    private val discoveredModelsProvider: () -> List<String> = { emptyList() },
 ) : AIEngine {
 
     private val systemPromptText = """
@@ -162,22 +164,45 @@ class DirectGeminiAIEngine(
 
     private suspend fun executeWithFallback(
         modelTier: AiModelTier,
+        onStatusUpdate: (String) -> Unit = {},
         call: suspend (String) -> String,
     ): Pair<String, String> {
         val primary = resolvePrimaryModel(modelTier)
-        val fallback = AiModelTier.FAST.modelId
-        if (primary == fallback) {
-            return call(primary) to primary
+        val candidates = GeminiRestClient.buildCandidateOrder(
+            preferredModel = primary,
+            discoveredModels = discoveredModelsProvider(),
+            maxCandidates = 5,
+        )
+        var lastError: GeminiApiException? = null
+        for ((idx, model) in candidates.withIndex()) {
+            val retries = if (idx == 0) 1 else 0
+            for (attempt in 0..retries) {
+                try {
+                    if (idx > 0 && attempt == 0) {
+                        onStatusUpdate("Switching to fallback model '$model'…")
+                    }
+                    return call(model) to model
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: GeminiApiException) {
+                    lastError = e
+                    if (e.kind == GeminiErrorKind.INVALID_KEY || e.kind == GeminiErrorKind.MISSING_KEY || e.kind == GeminiErrorKind.NETWORK_ERROR) {
+                        throw e
+                    }
+                    if (e.isTransient && attempt < retries) {
+                        Log.w(TAG, "Model $model hit transient ${e.kind} (HTTP ${e.httpCode}); retrying briefly")
+                        delay(900L)
+                        continue
+                    }
+                    if (e.isTransient || e.kind == GeminiErrorKind.MODEL_NOT_FOUND) {
+                        Log.w(TAG, "Model $model failed (${e.kind} HTTP ${e.httpCode}); trying next candidate")
+                        break
+                    }
+                    throw e
+                }
+            }
         }
-        return try {
-            call(primary) to primary
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: GeminiApiException) {
-            if (!e.isTransient) throw e
-            Log.w(TAG, "Primary model $primary transient failure (${e.kind}); falling back to $fallback")
-            call(fallback) to fallback
-        }
+        throw lastError ?: GeminiApiException(GeminiErrorKind.SERVER_ERROR, message = "All Gemini models are temporarily busy. Please retry.")
     }
 
     override suspend fun processCommand(
@@ -218,7 +243,7 @@ class DirectGeminiAIEngine(
 
         onStatusUpdate("Neha thinking via Gemini API…")
 
-        val (jsonString, usedModel) = executeWithFallback(modelTier) { model ->
+        val (jsonString, usedModel) = executeWithFallback(modelTier, onStatusUpdate) { model ->
             GeminiRestClient.generateText(
                 apiKey = apiKey,
                 model = model,

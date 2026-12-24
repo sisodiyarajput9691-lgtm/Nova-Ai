@@ -1,6 +1,7 @@
 package com.example.ai
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -25,6 +26,7 @@ enum class GeminiErrorKind {
 class GeminiApiException(
     val kind: GeminiErrorKind,
     val httpCode: Int = 0,
+    val modelName: String = "",
     override val message: String,
 ) : RuntimeException(message) {
     val isTransient: Boolean
@@ -33,11 +35,17 @@ class GeminiApiException(
 
 sealed interface GeminiConnectionStatus {
     data object NotConfigured : GeminiConnectionStatus
-    data object Testing : GeminiConnectionStatus
+    data class Testing(val detail: String = "Contacting Google Gemini API…") : GeminiConnectionStatus
     data class Connected(
         val verifiedModel: String,
         val availableModels: List<String>,
         val detail: String,
+        val fallbackFromModel: String? = null,
+    ) : GeminiConnectionStatus
+    data class KeyValidBusy(
+        val attemptedModels: List<String>,
+        val availableModels: List<String>,
+        val message: String,
     ) : GeminiConnectionStatus
     data class Failed(
         val kind: GeminiErrorKind,
@@ -54,6 +62,34 @@ object GeminiRestClient {
 
     private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+    /** Current recommended text/chat fallback order (non-deprecated models). */
+    val RECOMMENDED_TEXT_MODELS = listOf(
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-3.1-pro-preview",
+        "gemma-4-31b-it",
+        "gemma-4-26b-a4b-it",
+    )
+
+    private val EXCLUDED_SUBSTRINGS = listOf(
+        "embedding",
+        "tts",
+        "imagen",
+        "-image",
+        "omni",
+        "veo",
+        "transcribe",
+        "live",
+        "native-audio",
+        "audio-dialog",
+        "robotics",
+        "computer-use",
+        "deep-research",
+        "aqa",
+        "bisect",
+    )
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -95,47 +131,94 @@ object GeminiRestClient {
         }
     }
 
-    suspend fun testConnection(apiKey: String, preferredModel: String): GeminiConnectionStatus =
-        withContext(Dispatchers.IO) {
-            val cleanKey = apiKey.trim()
-            if (cleanKey.isEmpty()) return@withContext GeminiConnectionStatus.NotConfigured
+    /**
+     * Verifies API key validity via GET /v1beta/models, then probes preferredModel with a quick
+     * retry on transient 503/429 spikes and automatic fallback across other available text models.
+     */
+    suspend fun testConnection(
+        apiKey: String,
+        preferredModel: String,
+        onProgress: (String) -> Unit = {},
+    ): GeminiConnectionStatus = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) return@withContext GeminiConnectionStatus.NotConfigured
 
-            val models = try {
-                listGenerateContentModels(cleanKey)
-            } catch (e: GeminiApiException) {
-                return@withContext GeminiConnectionStatus.Failed(e.kind, e.message)
-            }
+        onProgress("Verifying API key & loading models from Google…")
+        val models = try {
+            listGenerateContentModels(cleanKey)
+        } catch (e: GeminiApiException) {
+            return@withContext GeminiConnectionStatus.Failed(e.kind, e.message)
+        }
 
-            val cleanModel = preferredModel.trim().removePrefix("models/")
-            if (cleanModel.isNotEmpty() && models.isNotEmpty() && models.none { it == cleanModel }) {
-                return@withContext GeminiConnectionStatus.Failed(
-                    kind = GeminiErrorKind.MODEL_NOT_FOUND,
-                    message = "Key is valid, but model '$cleanModel' is not listed for your key. Pick one from the loaded models below.",
-                    availableModels = models,
-                )
-            }
+        val cleanPreferred = preferredModel.trim().removePrefix("models/").ifBlank { RECOMMENDED_TEXT_MODELS.first() }
+        val candidates = buildCandidateOrder(cleanPreferred, models, maxCandidates = 6)
 
-            val probeModel = cleanModel.ifBlank { models.firstOrNull() ?: "gemini-3.8-flash" }
-            return@withContext try {
-                val reply = generateText(
-                    apiKey = cleanKey,
-                    model = probeModel,
-                    userText = "Reply with OK.",
-                    maxOutputTokens = 16,
+        val transientErrors = mutableListOf<String>()
+        var lastError: GeminiApiException? = null
+        val attempted = mutableListOf<String>()
+
+        for ((idx, candidate) in candidates.withIndex()) {
+            attempted.add(candidate)
+            val retries = if (idx == 0) 1 else 0
+            for (attempt in 0..retries) {
+                onProgress(
+                    if (attempt == 0) "Testing '$candidate' (${models.size} models listed)…"
+                    else "Google busy on '$candidate', retrying…"
                 )
-                GeminiConnectionStatus.Connected(
-                    verifiedModel = probeModel,
-                    availableModels = models,
-                    detail = "Connected • Verified '$probeModel' (${models.size} models available${if (reply.isNotBlank()) ", test replied" else ""})",
-                )
-            } catch (e: GeminiApiException) {
-                GeminiConnectionStatus.Failed(
-                    kind = e.kind,
-                    message = e.message,
-                    availableModels = models,
-                )
+                try {
+                    val reply = generateText(
+                        apiKey = cleanKey,
+                        model = candidate,
+                        userText = "OK",
+                        maxOutputTokens = 16,
+                    )
+                    val isFallback = candidate != cleanPreferred
+                    val detail = if (!isFallback) {
+                        "Connected • Verified '$candidate' (${models.size} models available${if (reply.isNotBlank()) ", test replied" else ""})"
+                    } else {
+                        "Key valid & connected! '$cleanPreferred' was busy/unavailable, so '$candidate' was verified instead (${models.size} models available)."
+                    }
+                    return@withContext GeminiConnectionStatus.Connected(
+                        verifiedModel = candidate,
+                        availableModels = models,
+                        detail = detail,
+                        fallbackFromModel = if (isFallback) cleanPreferred else null,
+                    )
+                } catch (e: GeminiApiException) {
+                    lastError = e
+                    if (e.kind == GeminiErrorKind.INVALID_KEY || e.kind == GeminiErrorKind.NETWORK_ERROR) {
+                        return@withContext GeminiConnectionStatus.Failed(
+                            kind = e.kind,
+                            message = e.message,
+                            availableModels = models,
+                        )
+                    }
+                    if (e.isTransient && attempt < retries) {
+                        delay(1200L)
+                        continue
+                    }
+                    val codeLabel = if (e.httpCode > 0) "HTTP ${e.httpCode}" else e.kind.name
+                    transientErrors.add("$candidate ($codeLabel)")
+                    break
+                }
             }
         }
+
+        // If Google listed models cleanly, the key itself IS valid — only generation was blocked by congestion/quota.
+        if (models.isNotEmpty() && lastError != null && (lastError.isTransient || lastError.kind == GeminiErrorKind.MODEL_NOT_FOUND)) {
+            return@withContext GeminiConnectionStatus.KeyValidBusy(
+                attemptedModels = attempted,
+                availableModels = models,
+                message = "API key IS VALID (${models.size} models listed by Google), but generation returned high demand / quota limits on: ${transientErrors.joinToString(", ")}. Try again shortly or pick another model chip below.",
+            )
+        }
+
+        GeminiConnectionStatus.Failed(
+            kind = lastError?.kind ?: GeminiErrorKind.UNKNOWN,
+            message = lastError?.message ?: "Could not verify any Gemini model.",
+            availableModels = models,
+        )
+    }
 
     suspend fun generateText(
         apiKey: String,
@@ -179,7 +262,7 @@ object GeminiRestClient {
             httpClient.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    throw classifyHttpError(resp.code, body)
+                    throw classifyHttpError(resp.code, body, cleanModel)
                 }
                 extractGeneratedText(body)
             }
@@ -188,9 +271,48 @@ object GeminiRestClient {
         } catch (e: IOException) {
             throw GeminiApiException(
                 GeminiErrorKind.NETWORK_ERROR,
+                modelName = cleanModel,
                 message = "Network error reaching Gemini API: ${e.message ?: "connection failed"}."
             )
         }
+    }
+
+    internal fun isTextModelCandidate(name: String): Boolean {
+        val lower = name.lowercase(Locale.ROOT)
+        if (!lower.startsWith("gemini") && !lower.startsWith("gemma")) return false
+        return EXCLUDED_SUBSTRINGS.none { lower.contains(it) }
+    }
+
+    internal fun buildCandidateOrder(
+        preferredModel: String,
+        discoveredModels: List<String>,
+        maxCandidates: Int = 6,
+    ): List<String> {
+        val cleanPreferred = preferredModel.trim().removePrefix("models/")
+        val pool = discoveredModels.ifEmpty { RECOMMENDED_TEXT_MODELS }
+        val poolSet = pool.toSet()
+        val ordered = LinkedHashSet<String>()
+
+        if (cleanPreferred.isNotEmpty() && (discoveredModels.isEmpty() || cleanPreferred in poolSet)) {
+            ordered.add(cleanPreferred)
+        }
+        // Prefer current recommended models that exist in the key's live model list
+        for (rec in RECOMMENDED_TEXT_MODELS) {
+            if (discoveredModels.isEmpty() || rec in poolSet) {
+                ordered.add(rec)
+            }
+        }
+        // Append any remaining non-deprecated models reported by Google
+        for (m in pool) {
+            if (isTextModelCandidate(m) && !m.startsWith("gemini-1.5") && !m.startsWith("gemini-2.0")) {
+                ordered.add(m)
+            }
+        }
+        // Last resort: any remaining discovered text model
+        for (m in pool) {
+            if (isTextModelCandidate(m)) ordered.add(m)
+        }
+        return ordered.take(maxCandidates)
     }
 
     internal fun buildGenerateContentBody(
@@ -247,11 +369,15 @@ object GeminiRestClient {
             }
             if (!supportsGenerate) continue
             val name = obj.optString("name").removePrefix("models/")
-            if (name.startsWith("gemini") && !name.contains("embedding") && !name.contains("tts")) {
+            if (isTextModelCandidate(name)) {
                 out.add(name)
             }
         }
-        return out.distinct().sortedDescending()
+        val rank = RECOMMENDED_TEXT_MODELS.withIndex().associate { (i, m) -> m to i }
+        return out.distinct().sortedWith(
+            compareBy<String> { rank[it] ?: Int.MAX_VALUE }
+                .thenByDescending { it }
+        )
     }
 
     internal fun extractGeneratedText(rawJson: String): String {
@@ -276,12 +402,13 @@ object GeminiRestClient {
         return sb.toString().trim()
     }
 
-    internal fun classifyHttpError(httpCode: Int, rawBody: String): GeminiApiException {
+    internal fun classifyHttpError(httpCode: Int, rawBody: String, modelName: String = ""): GeminiApiException {
         val apiMsg = runCatching {
             JSONObject(rawBody).optJSONObject("error")?.optString("message").orEmpty()
         }.getOrDefault("")
         val lower = apiMsg.lowercase(Locale.ROOT)
         val detail = apiMsg.ifBlank { "HTTP $httpCode" }
+        val modelTag = if (modelName.isNotBlank()) " on '$modelName'" else ""
 
         return when {
             httpCode == 401 || (httpCode in setOf(400, 403) &&
@@ -289,6 +416,7 @@ object GeminiRestClient {
                 GeminiApiException(
                     GeminiErrorKind.INVALID_KEY,
                     httpCode,
+                    modelName,
                     "Invalid or restricted Gemini API key ($detail). Check or replace your key in Settings."
                 )
 
@@ -296,28 +424,32 @@ object GeminiRestClient {
                 GeminiApiException(
                     GeminiErrorKind.QUOTA_EXCEEDED,
                     httpCode,
-                    "Gemini API quota or rate limit exceeded ($detail). Wait briefly or switch model."
+                    modelName,
+                    "Gemini API quota/rate limit (HTTP $httpCode$modelTag): $detail"
                 )
 
             httpCode == 404 || lower.contains("not found") || lower.contains("not supported for generatecontent") ->
                 GeminiApiException(
                     GeminiErrorKind.MODEL_NOT_FOUND,
                     httpCode,
-                    "Gemini model unavailable ($detail). Fetch available models in Settings and pick a supported one."
+                    modelName,
+                    "Model unavailable (HTTP $httpCode$modelTag): $detail"
                 )
 
-            httpCode in setOf(500, 502, 503, 504) || lower.contains("overloaded") || lower.contains("unavailable") ->
+            httpCode in setOf(500, 502, 503, 504) || lower.contains("overloaded") || lower.contains("unavailable") || lower.contains("high demand") ->
                 GeminiApiException(
                     GeminiErrorKind.SERVER_ERROR,
                     httpCode,
-                    "Gemini servers are temporarily busy ($detail). Please retry."
+                    modelName,
+                    "Google servers busy (HTTP $httpCode$modelTag): $detail"
                 )
 
             else ->
                 GeminiApiException(
                     GeminiErrorKind.UNKNOWN,
                     httpCode,
-                    "Gemini API error ($httpCode): $detail"
+                    modelName,
+                    "Gemini API error (HTTP $httpCode$modelTag): $detail"
                 )
         }
     }

@@ -176,8 +176,10 @@ class NehaCoreUnitTest {
         val modelsJson = """
             {
               "models": [
-                {"name": "models/gemini-3.8-flash", "supportedGenerationMethods": ["generateContent"]},
                 {"name": "models/gemini-3.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-3.8-flash", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemma-4-31b-it", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-3.1-flash-image", "supportedGenerationMethods": ["generateContent"]},
                 {"name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"]},
                 {"name": "models/gemini-embedding-001", "supportedGenerationMethods": ["generateContent"]},
                 {"name": "models/gemini-tts-preview", "supportedGenerationMethods": ["generateContent"]}
@@ -185,7 +187,10 @@ class NehaCoreUnitTest {
             }
         """.trimIndent()
         val parsed = GeminiRestClient.parseModelNames(modelsJson)
-        assertEquals(listOf("gemini-3.8-flash", "gemini-3.5-flash-lite"), parsed)
+        assertEquals(listOf("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemma-4-31b-it"), parsed)
+
+        val candidates = GeminiRestClient.buildCandidateOrder("gemini-3.8-flash", parsed)
+        assertEquals(listOf("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemma-4-31b-it"), candidates)
 
         val replyJson = """
             {
