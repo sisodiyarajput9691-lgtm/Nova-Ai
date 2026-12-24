@@ -347,7 +347,7 @@ class DeviceControlManager(private val context: Context) {
         val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
             putExtra(AlarmClock.EXTRA_HOUR, hour.coerceIn(0, 23))
             putExtra(AlarmClock.EXTRA_MINUTES, minute.coerceIn(0, 59))
-            putExtra(AlarmClock.EXTRA_MESSAGE, label.ifBlank { "Nova AI Alarm" })
+            putExtra(AlarmClock.EXTRA_MESSAGE, label.ifBlank { "NEHA AI Alarm" })
             putExtra(AlarmClock.EXTRA_SKIP_UI, false)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }

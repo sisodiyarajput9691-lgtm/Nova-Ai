@@ -103,7 +103,7 @@ fun DashboardScreen(
 
     val quickActions = listOf(
         QuickActionChip("YouTube", Icons.Default.PlayCircleOutline, "YouTube kholo"),
-        QuickActionChip("Wi-Fi", Icons.Default.Wifi, "Open Wi-Fi settings"),
+        QuickActionChip("Volume 50%", Icons.Default.Wifi, "Volume 50 percent kar do"),
         QuickActionChip("Bluetooth", Icons.Default.Bluetooth, "Open Bluetooth settings"),
         QuickActionChip("Screen Read", Icons.Default.ScreenshotMonitor, "Current screen par kya likha hai?"),
         QuickActionChip("Device Info", Icons.Default.Memory, "Battery aur storage status batao"),
@@ -126,7 +126,7 @@ fun DashboardScreen(
             ) {
                 Column {
                     Text(
-                        text = "NOVA AI",
+                        text = "NEHA AI",
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
@@ -202,15 +202,15 @@ fun DashboardScreen(
                     Text(
                         text = when (voiceState.phase) {
                             VoicePhase.LISTENING -> "Listening in Hindi / English / Hinglish..."
-                            VoicePhase.PROCESSING -> "NOVA Brain planning..."
-                            VoicePhase.SPEAKING -> "NOVA is speaking..."
-                            else -> "Tap Orb for Two-Way Voice"
+                            VoicePhase.PROCESSING -> "NEHA Brain planning..."
+                            VoicePhase.SPEAKING -> "NEHA is speaking..."
+                            else -> "Tap Orb for Voice & Wake Word"
                         },
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Try: \"NOVA, YouTube kholo\" or \"Mujhe aaj ke reminders batao\"",
+                        text = "Say \"Hey Neha\" or \"Neha\" • e.g. \"Neha, Instagram kholo\"",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -230,7 +230,7 @@ fun DashboardScreen(
                     onValueChange = { quickInput = it },
                     placeholder = {
                         Text(
-                            text = "Ask NOVA in Hindi, English, or Hinglish...",
+                            text = "Ask NEHA in Hindi, English, or Hinglish...",
                             style = MaterialTheme.typography.bodyMedium
                         )
                     },

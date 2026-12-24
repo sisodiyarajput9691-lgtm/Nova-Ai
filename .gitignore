@@ -17,3 +17,7 @@ local.properties
 .env
 debug.keystore
 .android-preview/
+app/libs/*.aar
+app/src/main/assets/kws/
+__pycache__/
+*.pyc

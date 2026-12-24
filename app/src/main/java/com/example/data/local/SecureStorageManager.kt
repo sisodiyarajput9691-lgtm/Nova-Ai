@@ -6,11 +6,14 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.neha.GeminiLiveManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
+// Preference store name kept as "nova_secure_prefs" to preserve existing user settings on upgrade.
 private val Context.novaDataStore: DataStore<Preferences> by preferencesDataStore(name = "nova_secure_prefs")
 
 data class NovaPreferences(
@@ -22,7 +25,15 @@ data class NovaPreferences(
     val preferredVoiceName: String = "",
     val continuousConversation: Boolean = true,
     val voiceOutputMuted: Boolean = false,
-    val memoryConsentEnabled: Boolean = true
+    val memoryConsentEnabled: Boolean = true,
+    // NEHA Live + Dual Wake Word settings
+    val liveModelName: String = GeminiLiveManager.DEFAULT_LIVE_MODEL,
+    val liveVoiceName: String = GeminiLiveManager.DEFAULT_LIVE_VOICE,
+    val heyNehaThreshold: Float = 0.25f,
+    val nehaThreshold: Float = 0.34f,
+    val wakeBoostScore: Float = 1.80f,
+    val autoSleepSeconds: Int = 45,
+    val speakWakeGreeting: Boolean = true,
 )
 
 class SecureStorageManager(private val context: Context) {
@@ -37,6 +48,14 @@ class SecureStorageManager(private val context: Context) {
         val CONTINUOUS_CONVERSATION = booleanPreferencesKey("continuous_conversation")
         val VOICE_MUTED = booleanPreferencesKey("voice_muted")
         val MEMORY_CONSENT = booleanPreferencesKey("memory_consent")
+
+        val LIVE_MODEL_NAME = stringPreferencesKey("neha_live_model")
+        val LIVE_VOICE_NAME = stringPreferencesKey("neha_live_voice")
+        val HEY_NEHA_THRESHOLD = floatPreferencesKey("neha_hey_threshold")
+        val NEHA_THRESHOLD = floatPreferencesKey("neha_single_threshold")
+        val WAKE_BOOST_SCORE = floatPreferencesKey("neha_wake_boost")
+        val AUTO_SLEEP_SECONDS = intPreferencesKey("neha_auto_sleep_sec")
+        val SPEAK_WAKE_GREETING = booleanPreferencesKey("neha_speak_greeting")
     }
 
     val preferencesFlow: Flow<NovaPreferences> = context.novaDataStore.data.map { prefs ->
@@ -53,7 +72,14 @@ class SecureStorageManager(private val context: Context) {
             preferredVoiceName = prefs[Keys.PREFERRED_VOICE] ?: "",
             continuousConversation = prefs[Keys.CONTINUOUS_CONVERSATION] ?: true,
             voiceOutputMuted = prefs[Keys.VOICE_MUTED] ?: false,
-            memoryConsentEnabled = prefs[Keys.MEMORY_CONSENT] ?: true
+            memoryConsentEnabled = prefs[Keys.MEMORY_CONSENT] ?: true,
+            liveModelName = prefs[Keys.LIVE_MODEL_NAME] ?: GeminiLiveManager.DEFAULT_LIVE_MODEL,
+            liveVoiceName = prefs[Keys.LIVE_VOICE_NAME] ?: GeminiLiveManager.DEFAULT_LIVE_VOICE,
+            heyNehaThreshold = (prefs[Keys.HEY_NEHA_THRESHOLD] ?: 0.25f).coerceIn(0.10f, 0.60f),
+            nehaThreshold = (prefs[Keys.NEHA_THRESHOLD] ?: 0.34f).coerceIn(0.15f, 0.70f),
+            wakeBoostScore = (prefs[Keys.WAKE_BOOST_SCORE] ?: 1.80f).coerceIn(1.0f, 2.8f),
+            autoSleepSeconds = prefs[Keys.AUTO_SLEEP_SECONDS] ?: 45,
+            speakWakeGreeting = prefs[Keys.SPEAK_WAKE_GREETING] ?: true,
         )
     }
 
@@ -91,5 +117,29 @@ class SecureStorageManager(private val context: Context) {
 
     suspend fun setMemoryConsentEnabled(enabled: Boolean) {
         context.novaDataStore.edit { it[Keys.MEMORY_CONSENT] = enabled }
+    }
+
+    suspend fun setLiveModelName(modelName: String) {
+        context.novaDataStore.edit { it[Keys.LIVE_MODEL_NAME] = modelName }
+    }
+
+    suspend fun setLiveVoiceName(voiceName: String) {
+        context.novaDataStore.edit { it[Keys.LIVE_VOICE_NAME] = voiceName }
+    }
+
+    suspend fun setWakeSensitivity(heyNehaThreshold: Float, nehaThreshold: Float, boost: Float) {
+        context.novaDataStore.edit {
+            it[Keys.HEY_NEHA_THRESHOLD] = heyNehaThreshold.coerceIn(0.10f, 0.60f)
+            it[Keys.NEHA_THRESHOLD] = nehaThreshold.coerceIn(0.15f, 0.70f)
+            it[Keys.WAKE_BOOST_SCORE] = boost.coerceIn(1.0f, 2.8f)
+        }
+    }
+
+    suspend fun setAutoSleepSeconds(seconds: Int) {
+        context.novaDataStore.edit { it[Keys.AUTO_SLEEP_SECONDS] = seconds }
+    }
+
+    suspend fun setSpeakWakeGreeting(enabled: Boolean) {
+        context.novaDataStore.edit { it[Keys.SPEAK_WAKE_GREETING] = enabled }
     }
 }

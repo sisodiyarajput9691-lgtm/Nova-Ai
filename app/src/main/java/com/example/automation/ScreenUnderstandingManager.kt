@@ -48,7 +48,7 @@ class ScreenUnderstandingManager(
     ): Result<String> = withContext(Dispatchers.IO) {
         val snapshot = latestAccessibilitySnapshot.value
             ?: return@withContext Result.failure(
-                IllegalStateException("No authorized screen snapshot captured yet. Enable Nova Accessibility Service in Settings, open another app, or pick a screenshot to analyze.")
+                IllegalStateException("No authorized screen snapshot captured yet. Enable NEHA Phone Control Accessibility Service in Settings, open another app, or pick a screenshot to analyze.")
             )
 
         if (!isOnline) {

@@ -1,0 +1,192 @@
+package com.example.neha
+
+import android.content.Context
+import com.k2fsa.sherpa.onnx.FeatureConfig
+import com.k2fsa.sherpa.onnx.KeywordSpotter
+import com.k2fsa.sherpa.onnx.KeywordSpotterConfig
+import com.k2fsa.sherpa.onnx.OnlineModelConfig
+import com.k2fsa.sherpa.onnx.OnlineStream
+import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
+import java.util.Locale
+
+data class WakeDetection(
+    val rawTag: String,
+    val displayPhrase: String,
+)
+
+/**
+ * Single unified offline Sherpa-ONNX Zipformer keyword spotter supporting BOTH:
+ *   1. "Hey Neha" (@HEY_NEHA)
+ *   2. "Neha" (@NEHA)
+ * inside one lightweight ONNX inference stream with independent sensitivity tuning.
+ */
+class WakeWordEngine(private val context: Context) {
+
+    private var spotter: KeywordSpotter? = null
+    private var stream: OnlineStream? = null
+
+    private var lastHeyNehaThreshold: Float = -1f
+    private var lastNehaThreshold: Float = -1f
+    private var lastBoostScore: Float = -1f
+    private var lastTriggerMs: Long = 0L
+
+    @Synchronized
+    fun ensureInitialized(
+        heyNehaThreshold: Float,
+        nehaThreshold: Float,
+        boostScore: Float,
+    ): Boolean {
+        val hTh = heyNehaThreshold.coerceIn(0.10f, 0.60f)
+        val nTh = nehaThreshold.coerceIn(0.15f, 0.70f)
+        val boost = boostScore.coerceIn(1.0f, 2.8f)
+
+        if (
+            spotter != null &&
+            stream != null &&
+            lastHeyNehaThreshold == hTh &&
+            lastNehaThreshold == nTh &&
+            lastBoostScore == boost
+        ) {
+            return true
+        }
+
+        release()
+
+        return try {
+            val modelConfig = OnlineModelConfig(
+                transducer = OnlineTransducerModelConfig(
+                    encoder = "$MODEL_DIR/encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+                    decoder = "$MODEL_DIR/decoder-epoch-12-avg-2-chunk-16-left-64.onnx",
+                    joiner = "$MODEL_DIR/joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+                ),
+                tokens = "$MODEL_DIR/tokens.txt",
+                numThreads = 2,
+                provider = "cpu",
+                modelType = "zipformer2",
+                debug = false,
+            )
+
+            val config = KeywordSpotterConfig(
+                featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
+                modelConfig = modelConfig,
+                maxActivePaths = 4,
+                keywordsFile = "$MODEL_DIR/keywords.txt",
+                keywordsScore = boost,
+                keywordsThreshold = hTh,
+                numTrailingBlanks = 1,
+            )
+
+            val kws = KeywordSpotter(assetManager = context.assets, config = config)
+            val dynamicKeywords = buildDynamicKeywordsFromTemplate(hTh, nTh, boost)
+            val activeStream = if (dynamicKeywords.isNotBlank()) {
+                runCatching { kws.createStream(dynamicKeywords) }.getOrNull() ?: kws.createStream("")
+            } else {
+                kws.createStream("")
+            }
+
+            spotter = kws
+            stream = activeStream
+            lastHeyNehaThreshold = hTh
+            lastNehaThreshold = nTh
+            lastBoostScore = boost
+            NehaAssistantState.log(
+                "WakeWord",
+                String.format(
+                    Locale.US,
+                    "Dual KWS ready (Hey Neha th=%.2f, Neha th=%.2f, boost=%.2f)",
+                    hTh,
+                    nTh,
+                    boost,
+                )
+            )
+            true
+        } catch (e: Throwable) {
+            NehaAssistantState.log("WakeWord", "Failed to load KWS model: ${e.message}")
+            release()
+            false
+        }
+    }
+
+    private fun buildDynamicKeywordsFromTemplate(
+        heyNehaThreshold: Float,
+        nehaThreshold: Float,
+        boostScore: Float,
+    ): String {
+        return runCatching {
+            val raw = context.assets.open("$MODEL_DIR/keywords_template.txt")
+                .bufferedReader()
+                .use { it.readText() }
+            formatKeywordsTemplate(raw, heyNehaThreshold, nehaThreshold, boostScore)
+        }.getOrDefault("")
+    }
+
+    @Synchronized
+    fun processPcm(buffer: ShortArray, count: Int): WakeDetection? {
+        val kws = spotter ?: return null
+        val s = stream ?: return null
+        if (count <= 0) return null
+
+        val samples = FloatArray(count) { buffer[it] / 32768.0f }
+        s.acceptWaveform(samples, 16000)
+
+        while (kws.isReady(s)) {
+            kws.decode(s)
+            val result = kws.getResult(s)
+            if (result.keyword.isNotBlank()) {
+                kws.reset(s)
+                val now = System.currentTimeMillis()
+                if (now - lastTriggerMs >= COOLDOWN_MS) {
+                    lastTriggerMs = now
+                    val tag = result.keyword.trim()
+                    val display = if (tag.equals("HEY_NEHA", ignoreCase = true)) "Hey Neha" else "Neha"
+                    return WakeDetection(rawTag = tag, displayPhrase = display)
+                }
+            }
+        }
+        return null
+    }
+
+    @Synchronized
+    fun resetStream() {
+        val kws = spotter ?: return
+        val s = stream ?: return
+        runCatching { kws.reset(s) }
+    }
+
+    @Synchronized
+    fun release() {
+        runCatching { stream?.release() }
+        stream = null
+        runCatching { spotter?.release() }
+        spotter = null
+    }
+
+    companion object {
+        private const val MODEL_DIR = "kws"
+        private const val COOLDOWN_MS = 1600L
+
+        /**
+         * Pure helper (unit-testable) that injects independent sensitivity thresholds
+         * for @HEY_NEHA and @NEHA into Sherpa-ONNX's slash-separated createStream syntax.
+         */
+        fun formatKeywordsTemplate(
+            templateText: String,
+            heyNehaThreshold: Float,
+            nehaThreshold: Float,
+            boostScore: Float,
+        ): String {
+            return templateText.lines()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.startsWith("#") && it.contains("|@") }
+                .joinToString("/") { line ->
+                    val parts = line.split("|", limit = 2)
+                    val tokens = parts[0].trim()
+                    val tag = parts[1].trim()
+                    val isHeyNeha = tag.equals("@HEY_NEHA", ignoreCase = true)
+                    val threshold = if (isHeyNeha) heyNehaThreshold else nehaThreshold
+                    val boost = if (isHeyNeha) boostScore else (boostScore - 0.25f).coerceAtLeast(1.0f)
+                    String.format(Locale.US, "%s :%.2f #%.2f %s", tokens, boost, threshold, tag)
+                }
+        }
+    }
+}

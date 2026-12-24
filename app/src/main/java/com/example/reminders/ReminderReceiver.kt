@@ -19,7 +19,7 @@ class ReminderReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val reminderId = intent.getLongExtra(EXTRA_REMINDER_ID, 0L)
-        val title = intent.getStringExtra(EXTRA_REMINDER_TITLE).orEmpty().ifBlank { "Nova AI Reminder" }
+        val title = intent.getStringExtra(EXTRA_REMINDER_TITLE).orEmpty().ifBlank { "NEHA AI Reminder" }
         val notes = intent.getStringExtra(EXTRA_REMINDER_NOTES).orEmpty()
 
         ensureChannel(context)
@@ -37,7 +37,7 @@ class ReminderReceiver : BroadcastReceiver() {
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_nova_notification)
             .setContentTitle(title)
-            .setContentText(notes.ifBlank { "Scheduled reminder from Nova AI" })
+            .setContentText(notes.ifBlank { "Scheduled reminder from NEHA AI" })
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pendingOpen)

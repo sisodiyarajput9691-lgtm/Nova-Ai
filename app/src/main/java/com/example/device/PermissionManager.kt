@@ -2,55 +2,96 @@ package com.example.device
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.annotation.SuppressLint
 import android.app.AlarmManager
+import android.app.NotificationManager
+import android.app.role.RoleManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
+import android.telecom.TelecomManager
 import android.view.accessibility.AccessibilityManager
 import androidx.core.content.ContextCompat
+import com.example.ai.FirebaseInitDiagnostics
 import com.example.automation.NovaAccessibilityService
+import com.example.neha.NehaAssistantState
+import com.example.notifications.NehaNotificationListenerService
 
 data class PermissionSnapshot(
     val microphoneGranted: Boolean = false,
+    val contactsGranted: Boolean = false,
+    val phonePermissionsGranted: Boolean = false,
     val notificationsGranted: Boolean = true,
     val exactAlarmGranted: Boolean = true,
-    val accessibilityEnabled: Boolean = false
+    val accessibilityEnabled: Boolean = false,
+    val defaultDialerHeld: Boolean = false,
+    val notificationListenerEnabled: Boolean = false,
+    val dndAccessGranted: Boolean = false,
+    val ignoringBatteryOptimizations: Boolean = false,
+    val foregroundServiceRunning: Boolean = false,
+    val internetConnected: Boolean = false,
+    val geminiFirebaseReady: Boolean = false,
 )
 
 class PermissionManager(private val context: Context) {
 
     fun getSnapshot(): PermissionSnapshot {
-        val mic = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
+        val mic = hasPerm(Manifest.permission.RECORD_AUDIO)
+        val contacts = hasPerm(Manifest.permission.READ_CONTACTS)
+        val phoneBase = hasPerm(Manifest.permission.CALL_PHONE) && hasPerm(Manifest.permission.READ_PHONE_STATE)
+        val answerCalls = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            hasPerm(Manifest.permission.ANSWER_PHONE_CALLS)
+        } else {
+            true
+        }
 
         val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
+            hasPerm(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             true
         }
 
         val exactAlarm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-            alarmManager?.canScheduleExactAlarms() ?: false
+            (context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager)?.canScheduleExactAlarms() ?: false
         } else {
             true
         }
 
-        val accessibility = isAccessibilityServiceEnabled()
+        val dnd = (context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
+            ?.isNotificationPolicyAccessGranted ?: false
+
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val ignoringBattery = pm?.isIgnoringBatteryOptimizations(context.packageName) ?: false
+
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val online = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+
+        val firebaseReady = runCatching {
+            FirebaseInitDiagnostics.inspect(context).isInitialized
+        }.getOrDefault(false)
 
         return PermissionSnapshot(
             microphoneGranted = mic,
+            contactsGranted = contacts,
+            phonePermissionsGranted = phoneBase && answerCalls,
             notificationsGranted = notif,
             exactAlarmGranted = exactAlarm,
-            accessibilityEnabled = accessibility
+            accessibilityEnabled = isAccessibilityServiceEnabled(),
+            defaultDialerHeld = isDefaultDialer(),
+            notificationListenerEnabled = isNotificationListenerEnabled(),
+            dndAccessGranted = dnd,
+            ignoringBatteryOptimizations = ignoringBattery,
+            foregroundServiceRunning = NehaAssistantState.state.value.isServiceRunning,
+            internetConnected = online,
+            geminiFirebaseReady = firebaseReady,
         )
     }
 
@@ -61,12 +102,49 @@ class PermissionManager(private val context: Context) {
             val enabledServices = am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
             val targetClass = NovaAccessibilityService::class.java.name
             enabledServices.any { info ->
-                val serviceInfo = info.resolveInfo?.serviceInfo
-                serviceInfo != null &&
-                    serviceInfo.packageName == context.packageName &&
-                    serviceInfo.name == targetClass
+                val si = info.resolveInfo?.serviceInfo
+                si != null && si.packageName == context.packageName && si.name == targetClass
             }
         }.getOrDefault(false)
+    }
+
+    fun isDefaultDialer(): Boolean {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val rm = context.getSystemService(RoleManager::class.java)
+                rm?.isRoleHeld(RoleManager.ROLE_DIALER) == true
+            } else {
+                val tm = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+                tm?.defaultDialerPackage == context.packageName
+            }
+        }.getOrDefault(false)
+    }
+
+    fun isNotificationListenerEnabled(): Boolean {
+        return runCatching {
+            val enabled = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()
+            val expected = ComponentName(context, NehaNotificationListenerService::class.java).flattenToString()
+            enabled.contains(expected)
+        }.getOrDefault(false)
+    }
+
+    fun createDefaultDialerRequestIntent(): Intent? {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val rm = context.getSystemService(RoleManager::class.java)
+                if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_DIALER)) {
+                    rm.createRequestRoleIntent(RoleManager.ROLE_DIALER)
+                } else {
+                    null
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                Intent(TelecomManager.ACTION_CHANGE_DEFAULT_DIALER).putExtra(
+                    TelecomManager.EXTRA_CHANGE_DEFAULT_DIALER_PACKAGE_NAME,
+                    context.packageName,
+                )
+            }
+        }.getOrNull()
     }
 
     fun openAppSettings(): Boolean = startSettingsIntent(
@@ -87,6 +165,12 @@ class PermissionManager(private val context: Context) {
         }
     )
 
+    fun openNotificationListenerSettings(): Boolean =
+        startSettingsIntent(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+
+    fun openDndSettings(): Boolean =
+        startSettingsIntent(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+
     fun openExactAlarmSettings(): Boolean {
         val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
@@ -101,16 +185,21 @@ class PermissionManager(private val context: Context) {
     fun openAccessibilitySettings(): Boolean =
         startSettingsIntent(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
 
+    @SuppressLint("BatteryLife")
     fun openBatterySettings(): Boolean =
-        startSettingsIntent(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) ||
-            startSettingsIntent(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)) ||
-            startSettingsIntent(Intent(Settings.ACTION_SETTINGS))
+        startSettingsIntent(
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+            }
+        ) || startSettingsIntent(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) ||
+            startSettingsIntent(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
 
-    private fun startSettingsIntent(intent: Intent): Boolean {
-        return runCatching {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-            true
-        }.getOrDefault(false)
-    }
+    private fun hasPerm(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun startSettingsIntent(intent: Intent): Boolean = runCatching {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        true
+    }.getOrDefault(false)
 }

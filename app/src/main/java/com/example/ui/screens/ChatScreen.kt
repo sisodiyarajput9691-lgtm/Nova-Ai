@@ -122,7 +122,7 @@ fun ChatScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "NOVA AI Chat",
+                    text = "NEHA AI Chat",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -304,7 +304,7 @@ fun ChatScreen(
                     onValueChange = { inputText = it },
                     placeholder = {
                         Text(
-                            text = "Message NOVA...",
+                            text = "Message NEHA...",
                             style = MaterialTheme.typography.bodyMedium
                         )
                     },
@@ -395,7 +395,7 @@ private fun ChatBubbleItem(message: ChatMessageEntity) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = if (isUser) "You" else "NOVA AI",
+                        text = if (isUser) "You" else "NEHA AI",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = if (isUser) ElectricCyan else NeuralIndigo
@@ -434,11 +434,11 @@ private fun ChatBubbleItem(message: ChatMessageEntity) {
 @Composable
 private fun EmptyChatWelcome(onSampleClick: (String) -> Unit) {
     val samples = listOf(
-        "NOVA, YouTube kholo",
+        "Neha, YouTube kholo",
+        "Hey Neha, volume 50 percent kar do",
         "Kal subah 8 baje mujhe yaad dilana ki kaam par jana hai",
         "Open settings and check Wi-Fi",
-        "Battery aur storage status batao",
-        "Summarize my day and suggest a clean focus routine in Hinglish"
+        "Battery aur storage status batao"
     )
     NovaSurfaceCard(modifier = Modifier.fillMaxWidth()) {
         Row(

@@ -16,8 +16,12 @@ android {
     applicationId = "com.aistudio.novaai.kxrqvn"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "2.0"
+
+    ndk {
+      abiFilters += "arm64-v8a"
+    }
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -63,6 +67,14 @@ android {
     compose = true
     buildConfig = true
   }
+  androidResources {
+    noCompress += listOf("onnx", "model")
+  }
+  packaging {
+    jniLibs {
+      excludes += listOf("**/armeabi-v7a/**", "**/x86/**", "**/x86_64/**")
+    }
+  }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
     includeInApk = false
@@ -83,6 +95,8 @@ googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.W
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
+  implementation(files("libs/sherpa-onnx-2.0.4.aar"))
+  implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
   implementation(platform(libs.androidx.compose.bom))
   implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)

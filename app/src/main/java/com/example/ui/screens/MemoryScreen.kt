@@ -155,7 +155,7 @@ fun MemoryScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "When off, NOVA will not read or suggest personal memories.",
+                            text = "When off, NEHA will not read or suggest personal memories.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -194,7 +194,7 @@ fun MemoryScreen(
                 NovaEmptyState(
                     icon = Icons.Default.Psychology,
                     title = "No memories saved in this category",
-                    subtitle = "Tap + to teach NOVA your preferred language, frequent apps, or custom instructions."
+                    subtitle = "Tap + to teach NEHA your preferred language, frequent apps, or custom instructions."
                 )
             } else {
                 LazyColumn(

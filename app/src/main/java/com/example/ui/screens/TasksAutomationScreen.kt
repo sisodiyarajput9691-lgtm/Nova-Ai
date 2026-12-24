@@ -165,7 +165,7 @@ fun TasksAutomationScreen(
                         NovaEmptyState(
                             icon = Icons.Default.Settings,
                             title = "No active multi-step task",
-                            subtitle = "Give NOVA a command like \"Open Chrome, search gold price, and summarize\" to see step-by-step verification here."
+                            subtitle = "Give NEHA a command like \"Open Chrome, search gold price, and summarize\" to see step-by-step verification here."
                         )
                     } else {
                         NovaSurfaceCard(
@@ -449,7 +449,7 @@ fun TasksAutomationScreen(
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "When enabled by you in Android Settings, NOVA safely reads visible non-password text from the last app you viewed.",
+                            text = "When enabled by you in Android Settings, NEHA safely reads visible non-password text, clicks semantic buttons, scrolls, types text, and navigates.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

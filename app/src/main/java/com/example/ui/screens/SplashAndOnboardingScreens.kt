@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,11 +33,20 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.DoNotDisturb
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SettingsApplications
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -82,7 +92,7 @@ fun SplashScreen(
 ) {
     LaunchedEffect(readyToProceed) {
         if (readyToProceed) {
-            delay(1000L)
+            delay(900L)
             onFinished()
         }
     }
@@ -111,18 +121,18 @@ fun SplashScreen(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_nova_icon_clean),
-                    contentDescription = "Nova AI emblem",
+                    contentDescription = "NEHA AI emblem",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
             }
             Text(
-                text = "NOVA AI",
+                text = "NEHA AI",
                 style = MaterialTheme.typography.displaySmall,
                 color = MaterialTheme.colorScheme.onBackground
             )
             Text(
-                text = "Hindi • English • Hinglish Personal Android Agent",
+                text = "Hands-Free Hindi • English • Hinglish Personal Agent",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -146,24 +156,24 @@ fun OnboardingScreen(
     val pages = listOf(
         OnboardingPage(
             icon = Icons.Default.Mic,
-            badge = "TWO-WAY VOICE ENGINE",
-            title = "Speak naturally in Hindi, English, or Hinglish",
-            description = "Talk hands-free with automatic language detection, natural voice output, instant interruption, and continuous follow-up context.",
-            example = "\"NOVA, YouTube kholo\" → \"Ab search karo music\""
+            badge = "DUAL OFFLINE WAKE WORD",
+            title = "Wake NEHA with \"Hey Neha\" or \"Neha\"",
+            description = "One unified offline Sherpa-ONNX listener runs locally in a persistent microphone foreground service and launches Gemini Live only after waking.",
+            example = "\"Neha, Instagram kholo\" • \"Hey Neha, volume 50 percent kar do\""
         ),
         OnboardingPage(
             icon = Icons.Default.SettingsApplications,
-            badge = "VERIFIED ANDROID CONTROL",
-            title = "Real actions with honest verification",
-            description = "Open installed apps, jump straight to Wi-Fi, Bluetooth, Display, or Sound settings, set reminders and alarms, and inspect live device telemetry.",
-            example = "\"Kal subah 7 baje alarm laga dena\""
+            badge = "TELECOM, VOLUME & ACCESSIBILITY",
+            title = "Complete supported Android 15 control",
+            description = "Default Dialer call answering/rejecting/speaker/mute, verified AudioManager volume streams, Accessibility screen actions, notifications, alarms, and memory.",
+            example = "\"Neha, meri call uthao\" • \"Neha, mummy ko call lagao\""
         ),
         OnboardingPage(
             icon = Icons.Default.Security,
-            badge = "PRIVACY & SAFETY FIRST",
+            badge = "HONEST PRIVACY & SAFETY",
             title = "You stay in control of every permission",
-            description = "Your personal memory, notes, and reminders stay private on your device. NOVA always asks before sensitive actions and never bypasses OTP or lock screens.",
-            example = "Optional Accessibility screen reader + Zero-permission Screenshot AI"
+            description = "No hidden recording, no continuous cloud streaming in standby, and confirmation before calling, sending messages, deleting data, or sensitive taps.",
+            example = "Pause Listening • Stop Assistant • Emergency Stop anytime"
         )
     )
 
@@ -189,7 +199,7 @@ fun OnboardingScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "NOVA AI",
+                    text = "NEHA AI",
                     style = MaterialTheme.typography.titleLarge,
                     color = ElectricCyan
                 )
@@ -207,11 +217,11 @@ fun OnboardingScreen(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_nova_hero_banner_1796811436330),
-                    contentDescription = "Nova AI acoustic banner",
+                    contentDescription = "NEHA AI acoustic banner",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(170.dp)
+                        .height(165.dp)
                         .clip(MaterialTheme.shapes.large)
                 )
 
@@ -227,31 +237,14 @@ fun OnboardingScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(
-                                    imageVector = page.icon,
-                                    contentDescription = null,
-                                    tint = ElectricCyan,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = page.badge,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ElectricCyan
-                                )
+                                Icon(page.icon, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(16.dp))
+                                Text(page.badge, style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
                             }
                         }
                         Spacer(modifier = Modifier.height(14.dp))
-                        Text(
-                            text = page.title,
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Text(page.title, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = page.description,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Text(page.description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(modifier = Modifier.height(12.dp))
                         Surface(
                             color = ObsidianBackground,
@@ -259,23 +252,12 @@ fun OnboardingScreen(
                             border = BorderStroke(1.dp, NeuralIndigo.copy(alpha = 0.4f))
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = NeuralIndigo,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = page.example,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = NeuralIndigo, modifier = Modifier.size(16.dp))
+                                Text(page.example, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                             }
                         }
                     }
@@ -295,34 +277,20 @@ fun OnboardingScreen(
                                 .height(6.dp)
                                 .width(if (i == pageIndex) 26.dp else 8.dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(
-                                    if (i == pageIndex) ElectricCyan
-                                    else MaterialTheme.colorScheme.outline
-                                )
+                                .background(if (i == pageIndex) ElectricCyan else MaterialTheme.colorScheme.outline)
                         )
                     }
                 }
 
                 Button(
                     onClick = {
-                        if (pageIndex < pages.lastIndex) {
-                            pageIndex++
-                        } else {
-                            onComplete()
-                        }
+                        if (pageIndex < pages.lastIndex) pageIndex++ else onComplete()
                     },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .testTag("onboarding_next_button")
+                    modifier = Modifier.fillMaxWidth().height(52.dp).testTag("onboarding_next_button")
                 ) {
-                    Text(if (pageIndex < pages.lastIndex) "Continue" else "Set Up Permissions")
+                    Text(if (pageIndex < pages.lastIndex) "Continue" else "Open Permissions Dashboard")
                     Spacer(modifier = Modifier.width(8.dp))
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -335,19 +303,34 @@ fun PermissionSetupScreen(
     onRefreshPermissions: () -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
+    onOpenNotificationListenerSettings: () -> Unit = {},
+    onOpenDndSettings: () -> Unit = {},
+    onOpenBatterySettings: () -> Unit = {},
+    onOpenAppInfo: () -> Unit = {},
+    defaultDialerIntentProvider: () -> Intent? = { null },
     onContinue: () -> Unit
 ) {
     val micLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { onRefreshPermissions() }
 
+    val contactsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { onRefreshPermissions() }
+
+    val phoneLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { onRefreshPermissions() }
+
     val notifLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { onRefreshPermissions() }
 
-    LaunchedEffect(Unit) {
-        onRefreshPermissions()
-    }
+    val dialerRoleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { onRefreshPermissions() }
+
+    LaunchedEffect(Unit) { onRefreshPermissions() }
 
     Box(
         modifier = Modifier
@@ -359,94 +342,189 @@ fun PermissionSetupScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 600.dp)
+                .widthIn(max = 620.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Permission Transparency",
+                text = "NEHA Permissions Dashboard",
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onBackground
             )
             Text(
-                text = "Grant only the permissions you want. NOVA never records in the background without your action and never reads passwords.",
-                style = MaterialTheme.typography.bodyMedium,
+                text = "Every status below is read live from Android 15. Nothing is faked. Return here after granting access to verify.",
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             PermissionItemCard(
                 icon = Icons.Default.Mic,
-                title = "Microphone (Voice Conversation)",
-                description = "Required for Hindi, English, and Hinglish voice commands and continuous two-way voice chat.",
+                title = "Microphone",
+                description = "Required for offline \"Hey Neha\" / \"Neha\" wake-word detection and Gemini Live voice conversation.",
                 granted = permissions.microphoneGranted,
-                buttonLabel = if (permissions.microphoneGranted) "Granted" else "Grant Mic",
+                buttonLabel = "Grant Mic",
                 testTag = "grant_mic_button",
                 onAction = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }
             )
 
             PermissionItemCard(
+                icon = Icons.Default.Contacts,
+                title = "Contacts",
+                description = "Lets NEHA find saved contact numbers when you say \"mummy ko call lagao\" and detect ambiguous matches.",
+                granted = permissions.contactsGranted,
+                buttonLabel = "Grant Contacts",
+                testTag = "grant_contacts_button",
+                onAction = { contactsLauncher.launch(Manifest.permission.READ_CONTACTS) }
+            )
+
+            PermissionItemCard(
+                icon = Icons.Default.Call,
+                title = "Phone Permissions",
+                description = "Call Phone, Phone State, and Answer Phone Calls for native calling and call-state mic coordination.",
+                granted = permissions.phonePermissionsGranted,
+                buttonLabel = "Grant Phone",
+                testTag = "grant_phone_button",
+                onAction = {
+                    val req = buildList {
+                        add(Manifest.permission.CALL_PHONE)
+                        add(Manifest.permission.READ_PHONE_STATE)
+                        add(Manifest.permission.READ_CALL_LOG)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            add(Manifest.permission.ANSWER_PHONE_CALLS)
+                        }
+                    }
+                    phoneLauncher.launch(req.toTypedArray())
+                }
+            )
+
+            PermissionItemCard(
+                icon = Icons.Default.PhoneInTalk,
+                title = "Default Dialer Role (InCallService)",
+                description = "Required by Android 15 for full Telecom incoming call answering, rejecting, holding, speaker, and mute control.",
+                granted = permissions.defaultDialerHeld,
+                buttonLabel = "Set Default Phone",
+                testTag = "grant_dialer_role_button",
+                onAction = {
+                    val intent = defaultDialerIntentProvider()
+                    if (intent != null) dialerRoleLauncher.launch(intent) else onOpenAppInfo()
+                }
+            )
+
+            PermissionItemCard(
                 icon = Icons.Default.Notifications,
-                title = "Notifications (Reminders)",
-                description = "Allows NOVA to alert you when your scheduled reminders trigger on Android 13–15.",
+                title = "Notifications",
+                description = "Shows the persistent listening indicator, reminders, and missed-call alerts on Android 13–15.",
                 granted = permissions.notificationsGranted,
-                buttonLabel = if (permissions.notificationsGranted) "Granted" else "Allow Alerts",
+                buttonLabel = "Allow Alerts",
                 testTag = "grant_notif_button",
                 onAction = {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        onRefreshPermissions()
-                    }
+                    } else onRefreshPermissions()
                 }
+            )
+
+            PermissionItemCard(
+                icon = Icons.Default.AccessibilityNew,
+                title = "Accessibility Service (Phone Control)",
+                description = "Strictly opt-in. Enables reading non-password screen text, semantic button taps, scrolling, typing, and Back/Home. Android 13–15 sideloaded APKs require App Info → ⋮ → Allow restricted settings first.",
+                granted = permissions.accessibilityEnabled,
+                buttonLabel = "Open Accessibility",
+                testTag = "grant_accessibility_button",
+                onAction = onOpenAccessibilitySettings,
+                secondaryLabel = "App Info",
+                onSecondaryAction = onOpenAppInfo,
+            )
+
+            PermissionItemCard(
+                icon = Icons.Default.NotificationsActive,
+                title = "Notification Listener",
+                description = "Lets NEHA read authorized notifications when you ask \"aaj ke notifications padho\".",
+                granted = permissions.notificationListenerEnabled,
+                buttonLabel = "Enable Access",
+                testTag = "grant_notif_listener_button",
+                onAction = onOpenNotificationListenerSettings
+            )
+
+            PermissionItemCard(
+                icon = Icons.Default.DoNotDisturb,
+                title = "Do Not Disturb Policy (Silent Mode)",
+                description = "Allows NEHA to switch the phone to Silent mode or adjust ringtone to 0% on Android 15.",
+                granted = permissions.dndAccessGranted,
+                buttonLabel = "Allow DND",
+                testTag = "grant_dnd_button",
+                onAction = onOpenDndSettings
+            )
+
+            PermissionItemCard(
+                icon = Icons.Default.BatteryChargingFull,
+                title = "Battery Optimization Exemption",
+                description = "Reduces the chance of Vivo T2x / Funtouch OS stopping NEHA's offline wake-word service when the screen turns off.",
+                granted = permissions.ignoringBatteryOptimizations,
+                buttonLabel = "Set Unrestricted",
+                testTag = "grant_battery_button",
+                onAction = onOpenBatterySettings
             )
 
             PermissionItemCard(
                 icon = Icons.Default.Alarm,
                 title = "Exact Alarms (Optional)",
-                description = "Ensures reminders fire at the exact minute on Android 15. Without it, NOVA falls back to battery-friendly delivery.",
+                description = "Ensures local reminders fire at the exact minute on Android 15.",
                 granted = permissions.exactAlarmGranted,
-                buttonLabel = if (permissions.exactAlarmGranted) "Enabled" else "Open Settings",
+                buttonLabel = "Open Settings",
                 testTag = "grant_alarm_button",
                 onAction = onOpenExactAlarmSettings
             )
 
-            PermissionItemCard(
-                icon = Icons.Default.AccessibilityNew,
-                title = "Accessibility Screen Reader (Optional)",
-                description = "Strictly opt-in. Lets NOVA read visible non-password text from your current screen when you ask for a summary. You can also use zero-permission Screenshot AI instead.",
-                granted = permissions.accessibilityEnabled,
-                buttonLabel = if (permissions.accessibilityEnabled) "Active" else "Configure",
-                testTag = "grant_accessibility_button",
-                onAction = onOpenAccessibilitySettings
-            )
+            // Live read-only system status rows
+            NovaSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                Text("LIVE SYSTEM STATUS", style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
+                Spacer(modifier = Modifier.height(8.dp))
+                LiveStatusRow(Icons.Default.GraphicEq, "Foreground Mic Service", permissions.foregroundServiceRunning, "Running", "Stopped")
+                LiveStatusRow(Icons.Default.Wifi, "Internet Connection", permissions.internetConnected, "Online", "Offline")
+                LiveStatusRow(Icons.Default.Cloud, "Gemini / Firebase AI Logic", permissions.geminiFirebaseReady, "Initialized", "Not Ready")
+            }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(
                     onClick = onRefreshPermissions,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp)
-                        .testTag("refresh_permissions_button")
-                ) {
-                    Text("Refresh Status")
-                }
+                    modifier = Modifier.weight(1f).height(50.dp).testTag("refresh_permissions_button")
+                ) { Text("Verify Status") }
                 Button(
                     onClick = onContinue,
-                    modifier = Modifier
-                        .weight(1.4f)
-                        .height(50.dp)
-                        .testTag("permissions_continue_button")
-                ) {
-                    Text("Enter NOVA AI")
-                }
+                    modifier = Modifier.weight(1.4f).height(50.dp).testTag("permissions_continue_button")
+                ) { Text("Enter NEHA AI") }
             }
         }
+    }
+}
+
+@Composable
+private fun LiveStatusRow(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    okText: String,
+    offText: String,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(icon, contentDescription = null, tint = if (active) PrecisionEmerald else SignalAmber, modifier = Modifier.size(18.dp))
+            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+        }
+        Text(
+            text = if (active) okText else offText,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (active) PrecisionEmerald else SignalAmber,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 
@@ -458,7 +536,9 @@ private fun PermissionItemCard(
     granted: Boolean,
     buttonLabel: String,
     testTag: String,
-    onAction: () -> Unit
+    onAction: () -> Unit,
+    secondaryLabel: String? = null,
+    onSecondaryAction: (() -> Unit)? = null,
 ) {
     NovaSurfaceCard(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -471,18 +551,8 @@ private fun PermissionItemCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (granted) PrecisionEmerald else ElectricCyan,
-                    modifier = Modifier.size(22.dp)
-                )
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Icon(icon, contentDescription = null, tint = if (granted) PrecisionEmerald else ElectricCyan, modifier = Modifier.size(22.dp))
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
             }
             Surface(
                 color = if (granted) PrecisionEmeraldContainer else SignalAmberContainer,
@@ -494,34 +564,25 @@ private fun PermissionItemCard(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     if (granted) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            tint = PrecisionEmerald,
-                            modifier = Modifier.size(13.dp)
-                        )
+                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = PrecisionEmerald, modifier = Modifier.size(13.dp))
                     }
                     Text(
-                        text = if (granted) "Ready" else "Off",
+                        text = if (granted) "Enabled" else "Off",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (granted) PrecisionEmerald else SignalAmber
                     )
                 }
             }
         }
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = description,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (!granted) {
-            OutlinedButton(
-                onClick = onAction,
-                modifier = Modifier.testTag(testTag)
-            ) {
-                Text(buttonLabel)
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onAction, modifier = Modifier.testTag(testTag)) { Text(buttonLabel) }
+                if (secondaryLabel != null && onSecondaryAction != null) {
+                    TextButton(onClick = onSecondaryAction) { Text(secondaryLabel) }
+                }
             }
         }
     }

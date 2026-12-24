@@ -17,7 +17,9 @@ import kotlinx.coroutines.flow.first
 import java.util.Locale
 
 class AutomationManager(
+    private val context: android.content.Context,
     private val deviceControlManager: DeviceControlManager,
+    private val volumeControlManager: com.example.device.VolumeControlManager,
     private val permissionManager: PermissionManager,
     private val screenUnderstandingManager: ScreenUnderstandingManager,
     private val reminderManager: ReminderManager,
@@ -81,7 +83,83 @@ class AutomationManager(
             NovaActionType.SET_ALARM -> {
                 val h = if (action.hour in 0..23) action.hour else 7
                 val m = if (action.minute in 0..59) action.minute else 0
-                deviceControlManager.setSystemAlarm(h, m, action.target.ifBlank { "Nova AI Alarm" })
+                deviceControlManager.setSystemAlarm(h, m, action.target.ifBlank { "NEHA AI Alarm" })
+            }
+
+            NovaActionType.CALL_CONTACT -> {
+                val matches = com.example.telecom.ContactsHelper.searchContacts(context, action.target)
+                when {
+                    matches.isEmpty() -> ExecutionResult(
+                        status = ActionVerificationStatus.FAILED,
+                        message = "Could not find contact/number matching \"${action.target}\". Check Contacts permission."
+                    )
+                    matches.size > 1 -> ExecutionResult(
+                        status = ActionVerificationStatus.ATTEMPTED,
+                        message = "Multiple matches found for \"${action.target}\": ${matches.joinToString { "${it.displayName} (${it.phoneNumber})" }}. Please specify which one."
+                    )
+                    else -> com.example.telecom.CallController.placeCallNumber(context, matches.first().phoneNumber, matches.first().displayName)
+                }
+            }
+
+            NovaActionType.ANSWER_CALL -> com.example.telecom.CallController.answerCall(context)
+            NovaActionType.REJECT_CALL -> com.example.telecom.CallController.rejectOrEndCall(context, preferReject = true)
+            NovaActionType.END_CALL -> com.example.telecom.CallController.rejectOrEndCall(context, preferReject = false)
+            NovaActionType.CALL_SPEAKER -> com.example.telecom.CallController.setSpeaker(context, !action.query.equals("off", ignoreCase = true))
+            NovaActionType.CALL_MUTE -> com.example.telecom.CallController.setMuted(context, !action.query.equals("off", ignoreCase = true))
+            NovaActionType.CALL_HOLD -> com.example.telecom.CallController.toggleHold()
+
+            NovaActionType.SET_VOLUME -> {
+                val stream = volumeControlManager.parseStream(action.target)
+                volumeControlManager.setVolumePercent(stream, action.hour.coerceIn(0, 100))
+            }
+
+            NovaActionType.VOLUME_UP -> volumeControlManager.adjustVolume(volumeControlManager.parseStream(action.target), increase = true)
+            NovaActionType.VOLUME_DOWN -> volumeControlManager.adjustVolume(volumeControlManager.parseStream(action.target), increase = false)
+            NovaActionType.SET_RINGER_MODE -> volumeControlManager.setRingerMode(action.target)
+            NovaActionType.TOGGLE_FLASHLIGHT -> volumeControlManager.setFlashlight(!action.query.equals("off", ignoreCase = true))
+
+            NovaActionType.READ_NOTIFICATIONS -> {
+                val text = com.example.notifications.NehaNotificationListenerService.formatSummary()
+                ExecutionResult(
+                    status = ActionVerificationStatus.COMPLETED,
+                    message = "Loaded accessible notifications.",
+                    extractedData = text
+                )
+            }
+
+            NovaActionType.SCROLL_SCREEN -> {
+                val a11y = NovaAccessibilityService.instance
+                    ?: return ExecutionResult(ActionVerificationStatus.AWAITING_PERMISSION, "Enable NEHA Phone Control Accessibility first.", permissionAction = "ACCESSIBILITY")
+                val ok = a11y.scroll(action.target.ifBlank { "down" })
+                ExecutionResult(if (ok) ActionVerificationStatus.COMPLETED else ActionVerificationStatus.FAILED, if (ok) "Scrolled ${action.target}." else "Scroll failed.")
+            }
+
+            NovaActionType.TAP_ELEMENT -> {
+                val a11y = NovaAccessibilityService.instance
+                    ?: return ExecutionResult(ActionVerificationStatus.AWAITING_PERMISSION, "Enable NEHA Phone Control Accessibility first.", permissionAction = "ACCESSIBILITY")
+                val ok = a11y.clickElementByText(action.target)
+                ExecutionResult(if (ok) ActionVerificationStatus.COMPLETED else ActionVerificationStatus.FAILED, if (ok) "Tapped ${action.target}." else "Element not found.")
+            }
+
+            NovaActionType.TYPE_TEXT -> {
+                val a11y = NovaAccessibilityService.instance
+                    ?: return ExecutionResult(ActionVerificationStatus.AWAITING_PERMISSION, "Enable NEHA Phone Control Accessibility first.", permissionAction = "ACCESSIBILITY")
+                val ok = a11y.typeText(action.query, action.target.ifBlank { null })
+                ExecutionResult(if (ok) ActionVerificationStatus.COMPLETED else ActionVerificationStatus.FAILED, if (ok) "Entered text." else "No editable field found.")
+            }
+
+            NovaActionType.NAV_BACK -> {
+                val a11y = NovaAccessibilityService.instance
+                    ?: return ExecutionResult(ActionVerificationStatus.AWAITING_PERMISSION, "Enable NEHA Phone Control Accessibility first.", permissionAction = "ACCESSIBILITY")
+                val ok = a11y.performGlobal("back")
+                ExecutionResult(if (ok) ActionVerificationStatus.COMPLETED else ActionVerificationStatus.FAILED, if (ok) "Navigated back." else "Back failed.")
+            }
+
+            NovaActionType.NAV_HOME -> {
+                val a11y = NovaAccessibilityService.instance
+                    ?: return ExecutionResult(ActionVerificationStatus.AWAITING_PERMISSION, "Enable NEHA Phone Control Accessibility first.", permissionAction = "ACCESSIBILITY")
+                val ok = a11y.performGlobal("home")
+                ExecutionResult(if (ok) ActionVerificationStatus.COMPLETED else ActionVerificationStatus.FAILED, if (ok) "Navigated home." else "Home failed.")
             }
 
             NovaActionType.SAVE_NOTE -> {
@@ -121,7 +199,7 @@ class AutomationManager(
                 if (!perms.accessibilityEnabled) {
                     ExecutionResult(
                         status = ActionVerificationStatus.AWAITING_PERMISSION,
-                        message = "Nova Accessibility Service is currently OFF. Enable it in Settings for live screen reading, or attach a screenshot via Photo Picker.",
+                        message = "NEHA Phone Control Accessibility Service is currently OFF. Enable it in Settings for live screen reading, or attach a screenshot via Photo Picker.",
                         permissionAction = "ACCESSIBILITY"
                     )
                 } else {

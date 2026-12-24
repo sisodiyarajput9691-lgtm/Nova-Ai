@@ -1,4 +1,4 @@
-name: Build Nova AI Debug APK
+name: Build NEHA AI Debug APK
 
 on:
   push:
@@ -27,6 +27,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -58,7 +63,7 @@ jobs:
             echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
           fi
           if [ ! -f app/google-services.json ]; then
-            echo "::error::Missing app/google-services.json! Commit app/google-services.json or add it as GitHub Secret GOOGLE_SERVICES_JSON_BASE64 so FirebaseApp initializes at runtime."
+            echo "::error::Missing app/google-services.json! Commit app/google-services.json or add it as GitHub Secret GOOGLE_SERVICES_JSON_BASE64."
             exit 1
           fi
           if ! grep -q '"com.aistudio.novaai.kxrqvn"' app/google-services.json; then
@@ -67,23 +72,49 @@ jobs:
           fi
           echo "Verified app/google-services.json for com.aistudio.novaai.kxrqvn"
 
+      - name: Download Sherpa-ONNX 2.0.4 AAR and KWS mobile model
+        run: |
+          mkdir -p app/libs app/src/main/assets/kws /tmp/kws
+          curl -fSL "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar" \
+            -o app/libs/sherpa-onnx-2.0.4.aar
+          curl -fSL "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01-mobile.tar.bz2" \
+            -o /tmp/kws/model.tar.bz2
+          tar -xjf /tmp/kws/model.tar.bz2 -C /tmp/kws
+          SRC="/tmp/kws/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01-mobile"
+          cp "$SRC/encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx" app/src/main/assets/kws/
+          cp "$SRC/decoder-epoch-12-avg-2-chunk-16-left-64.onnx" app/src/main/assets/kws/
+          cp "$SRC/joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx" app/src/main/assets/kws/
+          cp "$SRC/tokens.txt" app/src/main/assets/kws/
+          cp "$SRC/bpe.model" app/src/main/assets/kws/
+          ls -lh app/libs/ app/src/main/assets/kws/
+
+      - name: Generate and verify dual wake-word keywords ("Hey Neha" & "Neha")
+        run: |
+          pip install --quiet sentencepiece
+          python3 scripts/generate_keywords.py \
+            --bpe-model app/src/main/assets/kws/bpe.model \
+            --tokens app/src/main/assets/kws/tokens.txt \
+            --output app/src/main/assets/kws/keywords.txt \
+            --template-output app/src/main/assets/kws/keywords_template.txt
+          cat app/src/main/assets/kws/keywords.txt
+
       - name: Accept Android SDK licenses
         run: |
           if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Run Nova AI core unit tests
-        run: ./gradlew :app:testDebugUnitTest --tests "com.example.NovaBrainUnitTest" --stacktrace
+      - name: Run NEHA AI unit tests
+        run: ./gradlew :app:testDebugUnitTest --tests "com.example.NovaBrainUnitTest" --tests "com.example.NehaCoreUnitTest" --tests "com.example.NovaRobolectricTest" --stacktrace
 
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug --stacktrace
 
-      - name: Verify Firebase resources and stage APK artifact
+      - name: Verify Firebase resources, KWS assets, and stage APK artifact
         run: |
           VALUES_XML="app/build/intermediates/packaged_res/debug/packageDebugResources/values/values.xml"
           if [ ! -f "$VALUES_XML" ] || ! grep -q 'name="google_app_id"' "$VALUES_XML"; then
-            echo "::error::Firebase google_app_id was not merged into packaged resources. Check app/google-services.json."
+            echo "::error::Firebase google_app_id was not merged into packaged resources."
             exit 1
           fi
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
@@ -91,13 +122,16 @@ jobs:
             echo "::error::Debug APK was not generated at $APK_PATH"
             exit 1
           fi
-          cp "$APK_PATH" app/build/outputs/apk/debug/nova-ai-debug.apk
-          ls -lh app/build/outputs/apk/debug/nova-ai-debug.apk
+          unzip -l "$APK_PATH" | grep -q "assets/kws/keywords.txt"
+          unzip -l "$APK_PATH" | grep -q "assets/kws/keywords_template.txt"
+          unzip -l "$APK_PATH" | grep -q "lib/arm64-v8a/libsherpa-onnx-jni.so"
+          cp "$APK_PATH" app/build/outputs/apk/debug/neha-ai-debug.apk
+          ls -lh app/build/outputs/apk/debug/neha-ai-debug.apk
 
-      - name: Upload Nova AI Debug APK artifact
+      - name: Upload NEHA AI Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: nova-ai-debug-apk
-          path: app/build/outputs/apk/debug/nova-ai-debug.apk
+          name: neha-ai-debug-apk
+          path: app/build/outputs/apk/debug/neha-ai-debug.apk
           if-no-files-found: error
           retention-days: 30

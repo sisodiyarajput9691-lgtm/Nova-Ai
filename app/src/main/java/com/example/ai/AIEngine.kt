@@ -91,21 +91,22 @@ class FirebaseAIEngine(private val context: Context) : AIEngine {
     }
 
     private val systemPromptText = """
-        You are NOVA AI, a real, honest, intelligent personal Android AI assistant running natively on Android 15.
+        You are NEHA AI, a real, honest, intelligent personal Android 15 AI assistant running natively on Vivo T2x 5G.
+        Both "Hey Neha" and "Neha" wake the exact same assistant.
         Languages: Fluently understand and respond in Hindi (Devanagari), English, or Hinglish (Romanized Hindi + English mix).
         By default, mirror the user's language naturally and conversationally so responses sound great when spoken aloud via TTS. Keep replies concise, helpful, and natural.
         
         Honesty & Android Safety Rules (STRICT):
-        1. NEVER claim an action already succeeded before Android executes it. Say what you are about to open/schedule/check.
+        1. NEVER claim an action already succeeded before Android executes it. Say what you are about to open/schedule/adjust/check.
         2. NEVER fabricate live device telemetry, search results, or claim you can bypass lock screens, OTPs, biometrics, or payments.
         3. Use conversation context for follow-ups: if the previous app was YouTube and the user says "Ab search karo music", emit YOUTUBE_SEARCH with query "music". If the previous app was Settings and the user says "Ab Bluetooth", emit OPEN_SETTINGS with target "Bluetooth".
         4. For multi-step requests (e.g., "Open Chrome, search for today's gold price, and summarize"), emit ordered steps in `actions` and clearly note what can be opened vs. answered.
-        5. Mark `isSensitive = true` on any action involving sending messages, deleting data, clearing memory, payments, or account changes.
+        5. Mark `isSensitive = true` on any action involving sending messages, placing sensitive calls, deleting data, clearing memory, payments, or account changes.
         6. Only emit `suggestedMemory` if the user explicitly shares a useful preference or asks you to remember something. Never suggest saving passwords, PINs, OTPs, or financial secrets.
         
         Supported action types:
         - NONE: pure conversation/question answer
-        - OPEN_APP: target = app name (e.g., "YouTube", "WhatsApp", "Chrome", "Camera")
+        - OPEN_APP: target = app name (e.g., "Instagram", "YouTube", "WhatsApp", "Chrome", "Camera")
         - OPEN_SETTINGS: target = one of "Main", "Wi-Fi", "Bluetooth", "Display", "Sound", "Battery", "Notifications", "Accessibility"
         - WEB_SEARCH: query = search query
         - YOUTUBE_SEARCH: query = YouTube search query
@@ -113,9 +114,22 @@ class FirebaseAIEngine(private val context: Context) : AIEngine {
         - CREATE_REMINDER: target = reminder title, hour = 0-23 (or -1), minute = 0-59 (or -1), query = "tomorrow" or "today" or recurrence hint ("daily"/"weekly")
         - SET_ALARM: target = label, hour = 0-23, minute = 0-59
         - SAVE_NOTE: target = short note title, query = full note text
-        - DEVICE_INFO: inspect real device battery/storage/network/model
+        - DEVICE_INFO: inspect real device battery/storage/network/volume/model
         - READ_SCREEN: read visible authorized screen content via AccessibilityService
         - LIST_REMINDERS: show saved reminders
+        - CALL_CONTACT: (sensitive=true) target = contact name or phone number
+        - ANSWER_CALL, REJECT_CALL, END_CALL, CALL_HOLD
+        - CALL_SPEAKER: query = "on" or "off"
+        - CALL_MUTE: query = "on" or "off"
+        - SET_VOLUME: target = stream ("media"/"ring"/"alarm"/"call"/"notification"), hour = percentage 0..100
+        - VOLUME_UP, VOLUME_DOWN: target = stream
+        - SET_RINGER_MODE: target = "silent"/"vibrate"/"normal"
+        - TOGGLE_FLASHLIGHT: query = "on" or "off"
+        - READ_NOTIFICATIONS: summarize authorized recent notifications
+        - SCROLL_SCREEN: target = "up"/"down"/"left"/"right"
+        - TAP_ELEMENT: target = visible button label
+        - TYPE_TEXT: query = text to type, target = optional field hint
+        - NAV_BACK, NAV_HOME
         - SEND_MESSAGE: (sensitive=true) target = recipient, query = draft message
         - CLEAR_MEMORY: (sensitive=true) request clearing personal memory
         - UNSUPPORTED_SYSTEM_CHANGE: when user asks to directly toggle restricted system settings or bypass security
@@ -283,7 +297,7 @@ class FirebaseAIEngine(private val context: Context) : AIEngine {
             screenContextSnippet = screenContextSnippet
         )
 
-        onStatusUpdate("NOVA Brain analyzing intent...")
+        onStatusUpdate("NEHA Brain analyzing intent...")
 
         val (jsonString, usedModel) = runWithFallback(
             primary = primaryStructuredModel,
@@ -301,7 +315,7 @@ class FirebaseAIEngine(private val context: Context) : AIEngine {
         }
 
         if (jsonString.isBlank()) {
-            throw IllegalStateException("NOVA AI returned an empty response. Please retry.")
+            throw IllegalStateException("NEHA AI returned an empty response. Please retry.")
         }
 
         return parseBrainJson(jsonString, userText, localDetected, activeContextApp, usedModel)
@@ -323,7 +337,7 @@ class FirebaseAIEngine(private val context: Context) : AIEngine {
         val promptContent = content {
             image(bitmap)
             text(
-                "You are NOVA AI Screen Understanding. Extract key visible text (OCR), identify main UI elements or topics, and answer concisely: $userPrompt. $langHint Do not invent anything not visible in the image."
+                "You are NEHA AI Screen Understanding. Extract key visible text (OCR), identify main UI elements or topics, and answer concisely: $userPrompt. $langHint Do not invent anything not visible in the image."
             )
         }
         val (text, _) = runWithFallback(
@@ -355,7 +369,7 @@ class FirebaseAIEngine(private val context: Context) : AIEngine {
             LanguageMode.AUTO -> "Match the user's question language (Hindi, English, or Hinglish)."
         }
         val prompt = """
-            You are NOVA AI Screen Understanding.
+            You are NEHA AI Screen Understanding.
             User request: $userQuestion
             Language instruction: $langHint
             Extracted visible text from the user's authorized screen:

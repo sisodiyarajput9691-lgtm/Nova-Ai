@@ -24,6 +24,11 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
@@ -54,13 +59,37 @@ jobs:
             echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
           fi
           if [ ! -f app/google-services.json ]; then
-            echo "::error::Missing app/google-services.json! Commit app/google-services.json or add GitHub Secret GOOGLE_SERVICES_JSON_BASE64."
+            echo "::error::Missing app/google-services.json!"
             exit 1
           fi
           if ! grep -q '"com.aistudio.novaai.kxrqvn"' app/google-services.json; then
             echo "::error::app/google-services.json does not match com.aistudio.novaai.kxrqvn."
             exit 1
           fi
+
+      - name: Download Sherpa-ONNX 2.0.4 AAR and KWS mobile model
+        run: |
+          mkdir -p app/libs app/src/main/assets/kws /tmp/kws
+          curl -fSL "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar" \
+            -o app/libs/sherpa-onnx-2.0.4.aar
+          curl -fSL "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01-mobile.tar.bz2" \
+            -o /tmp/kws/model.tar.bz2
+          tar -xjf /tmp/kws/model.tar.bz2 -C /tmp/kws
+          SRC="/tmp/kws/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01-mobile"
+          cp "$SRC/encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx" app/src/main/assets/kws/
+          cp "$SRC/decoder-epoch-12-avg-2-chunk-16-left-64.onnx" app/src/main/assets/kws/
+          cp "$SRC/joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx" app/src/main/assets/kws/
+          cp "$SRC/tokens.txt" app/src/main/assets/kws/
+          cp "$SRC/bpe.model" app/src/main/assets/kws/
+
+      - name: Generate and verify dual wake-word keywords
+        run: |
+          pip install --quiet sentencepiece
+          python3 scripts/generate_keywords.py \
+            --bpe-model app/src/main/assets/kws/bpe.model \
+            --tokens app/src/main/assets/kws/tokens.txt \
+            --output app/src/main/assets/kws/keywords.txt \
+            --template-output app/src/main/assets/kws/keywords_template.txt
 
       - name: Accept Android SDK licenses
         run: |
@@ -69,7 +98,7 @@ jobs:
           fi
 
       - name: Run unit tests and assemble Debug APK
-        run: ./gradlew :app:testDebugUnitTest --tests "com.example.NovaBrainUnitTest" :app:assembleDebug --stacktrace
+        run: ./gradlew :app:testDebugUnitTest --tests "com.example.NovaBrainUnitTest" --tests "com.example.NehaCoreUnitTest" --tests "com.example.NovaRobolectricTest" :app:assembleDebug --stacktrace
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4

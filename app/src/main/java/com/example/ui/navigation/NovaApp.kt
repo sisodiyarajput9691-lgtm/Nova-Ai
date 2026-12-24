@@ -94,6 +94,8 @@ fun NovaApp(viewModel: NovaViewModel) {
     val notes by viewModel.notes.collectAsStateWithLifecycle()
     val taskLogs by viewModel.taskLogs.collectAsStateWithLifecycle()
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
+    val nehaRuntimeState by viewModel.nehaRuntimeState.collectAsStateWithLifecycle()
+    val callState by viewModel.callState.collectAsStateWithLifecycle()
     val availableVoices by viewModel.availableVoices.collectAsStateWithLifecycle()
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
     val firebaseStatus by viewModel.firebaseStatus.collectAsStateWithLifecycle()
@@ -244,6 +246,11 @@ fun NovaApp(viewModel: NovaViewModel) {
                             onRefreshPermissions = viewModel::refreshDeviceAndPermissions,
                             onOpenExactAlarmSettings = { viewModel.permissionManager.openExactAlarmSettings() },
                             onOpenAccessibilitySettings = { viewModel.permissionManager.openAccessibilitySettings() },
+                            onOpenNotificationListenerSettings = { viewModel.permissionManager.openNotificationListenerSettings() },
+                            onOpenDndSettings = { viewModel.permissionManager.openDndSettings() },
+                            onOpenBatterySettings = { viewModel.permissionManager.openBatterySettings() },
+                            onOpenAppInfo = { viewModel.permissionManager.openAppSettings() },
+                            defaultDialerIntentProvider = { viewModel.permissionManager.createDefaultDialerRequestIntent() },
                             onContinue = {
                                 viewModel.completePermissionsReview()
                                 navController.navigate(NovaRoutes.DASHBOARD) {
@@ -291,6 +298,9 @@ fun NovaApp(viewModel: NovaViewModel) {
                     composable(NovaRoutes.VOICE) {
                         VoiceConversationScreen(
                             voiceState = voiceState,
+                            nehaState = nehaRuntimeState,
+                            callState = callState,
+                            telemetry = telemetry,
                             preferences = preferences,
                             permissions = permissions,
                             activeContextApp = activeContextApp,
@@ -298,11 +308,20 @@ fun NovaApp(viewModel: NovaViewModel) {
                             onStopListening = viewModel::stopVoiceListening,
                             onInterruptSpeaking = viewModel::interruptVoiceSpeaking,
                             onStopAll = viewModel::stopAllVoice,
+                            onStartStandby = viewModel::startNehaStandby,
+                            onPauseOrResumeStandby = viewModel::pauseOrResumeNehaStandby,
+                            onStartOrEndLive = viewModel::startOrEndGeminiLive,
+                            onStopNehaService = viewModel::stopNehaAssistant,
+                            onEmergencyStop = viewModel::emergencyStopNeha,
+                            onConfirmPending = viewModel::confirmNehaPendingAction,
+                            onCancelPending = viewModel::cancelNehaPendingAction,
+                            onToggleAiCall = viewModel::toggleAiCallConversation,
                             onToggleMute = viewModel::toggleMute,
                             onToggleContinuous = viewModel::toggleContinuousConversation,
                             onSelectLanguage = viewModel::setLanguageMode,
                             onRefreshPermissions = viewModel::refreshDeviceAndPermissions,
-                            onSwitchToTextChat = { navigateTopLevel(NovaRoutes.CHAT) }
+                            onSwitchToTextChat = { navigateTopLevel(NovaRoutes.CHAT) },
+                            onOpenPermissions = { navController.navigate(NovaRoutes.PERMISSIONS) },
                         )
                     }
 
@@ -357,12 +376,18 @@ fun NovaApp(viewModel: NovaViewModel) {
                     composable(NovaRoutes.SETTINGS) {
                         SettingsScreen(
                             preferences = preferences,
+                            nehaState = nehaRuntimeState,
                             telemetry = telemetry,
                             permissions = permissions,
                             firebaseStatus = firebaseStatus,
                             availableVoices = availableVoices,
                             onSelectLanguage = viewModel::setLanguageMode,
                             onSelectAiModel = viewModel::setAiModelTier,
+                            onSelectLiveModel = viewModel::setLiveModelName,
+                            onSelectLiveVoice = viewModel::setLiveVoiceName,
+                            onWakeSensitivityChange = viewModel::setWakeSensitivity,
+                            onAutoSleepChange = viewModel::setAutoSleepSeconds,
+                            onToggleSpeakGreeting = viewModel::setSpeakWakeGreeting,
                             onSpeechRateChange = viewModel::setSpeechRate,
                             onSelectVoice = viewModel::setPreferredVoice,
                             onToggleContinuous = viewModel::toggleContinuousConversation,

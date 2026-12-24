@@ -10,6 +10,7 @@ object TaskPlanner {
 
     private val sensitiveTypes = setOf(
         NovaActionType.SEND_MESSAGE,
+        NovaActionType.CALL_CONTACT,
         NovaActionType.DELETE_DATA,
         NovaActionType.CLEAR_MEMORY
     )
@@ -29,10 +30,12 @@ object TaskPlanner {
                 action.sensitivityReason.isNotBlank() -> action.sensitivityReason
                 action.type == NovaActionType.SEND_MESSAGE ->
                     "Sending or drafting external messages requires your explicit confirmation."
+                action.type == NovaActionType.CALL_CONTACT ->
+                    "Placing a phone call requires your explicit confirmation."
                 action.type == NovaActionType.CLEAR_MEMORY || action.type == NovaActionType.DELETE_DATA ->
                     "Deleting personal data or memory cannot be undone without confirmation."
                 "pay" in lower || "upi" in lower || "purchase" in lower ->
-                    "NOVA never executes payments, purchases, or bypasses OTP/biometrics automatically."
+                    "NEHA never executes payments, purchases, or bypasses OTP/biometrics automatically."
                 else -> "This action affects personal data or external communication and needs your confirmation."
             }
             return action.copy(isSensitive = true, sensitivityReason = reason)
@@ -78,16 +81,17 @@ object TaskPlanner {
         lastContextApp: String?
     ): NovaBrainResponse {
         val trimmed = rawCommand.trim()
-        val lower = trimmed.lowercase(Locale.ROOT)
+        val stripped = stripWakePrefix(trimmed)
+        val lower = stripped.lowercase(Locale.ROOT)
         val actions = mutableListOf<PlannedAction>()
         var contextApp = lastContextApp
 
         // 1. Sensitive payment / security guard
         if (listOf("upi", "pay ", "payment", "otp", "bypass lock", "unlock phone").any { it in lower }) {
             val reply = when (detectedLanguage) {
-                DetectedLanguage.HINDI -> "सुरक्षा कारणों से NOVA पेमेंट, OTP या लॉक-स्क्रीन बायपास अपने-आप नहीं करता। कृपया यह काम स्वयं करें।"
-                DetectedLanguage.HINGLISH -> "Safety ke liye NOVA payments, OTP, ya lock screen bypass automatically nahi karta. Please ise khud confirm karein."
-                DetectedLanguage.ENGLISH -> "For your security, NOVA never performs payments, purchases, or bypasses OTP or lock-screen protections."
+                DetectedLanguage.HINDI -> "सुरक्षा कारणों से NEHA पेमेंट, OTP या लॉक-स्क्रीन बायपास अपने-आप नहीं करती। कृपया यह काम स्वयं करें।"
+                DetectedLanguage.HINGLISH -> "Safety ke liye NEHA payments, OTP, ya lock screen bypass automatically nahi karti. Please ise khud confirm karein."
+                DetectedLanguage.ENGLISH -> "For your security, NEHA never performs payments, purchases, or bypasses OTP or lock-screen protections."
             }
             return NovaBrainResponse(
                 replyText = reply,
@@ -97,7 +101,7 @@ object TaskPlanner {
                         id = UUID.randomUUID().toString(),
                         type = NovaActionType.UNSUPPORTED_SYSTEM_CHANGE,
                         title = "Security Restricted Action",
-                        target = trimmed,
+                        target = stripped,
                         isSensitive = true,
                         sensitivityReason = "Protected Android security or financial confirmation cannot be bypassed."
                     )
@@ -106,6 +110,38 @@ object TaskPlanner {
                 modelUsed = "Offline Rule Engine"
             )
         }
+
+        // 1b. Telecom Call commands
+        planCallCommand(stripped, lower, detectedLanguage)?.let { return it }
+
+        // 1c. Volume & Ringer commands
+        planVolumeCommand(lower, detectedLanguage)?.let { return it }
+
+        // 1d. Flashlight commands
+        if (lower.contains("flashlight") || lower.contains("torch")) {
+            val turnOff = lower.contains("off") || lower.contains("band")
+            actions += PlannedAction(
+                id = UUID.randomUUID().toString(),
+                type = NovaActionType.TOGGLE_FLASHLIGHT,
+                title = if (turnOff) "Turn Flashlight OFF" else "Turn Flashlight ON",
+                query = if (turnOff) "off" else "on"
+            )
+            val reply = if (turnOff) "Flashlight band kar rahi hoon." else "Flashlight on kar rahi hoon."
+            return NovaBrainResponse(reply, detectedLanguage, actions, usedOfflineFallback = true, modelUsed = "Offline Rule Engine")
+        }
+
+        // 1e. Notification reading
+        if (lower.contains("notification") && (lower.contains("padho") || lower.contains("read") || lower.contains("batao") || lower.contains("show") || lower.contains("aaj ke"))) {
+            actions += PlannedAction(
+                id = UUID.randomUUID().toString(),
+                type = NovaActionType.READ_NOTIFICATIONS,
+                title = "Read Recent Notifications"
+            )
+            return NovaBrainResponse("Recent notifications check kar rahi hoon.", detectedLanguage, actions, usedOfflineFallback = true, modelUsed = "Offline Rule Engine")
+        }
+
+        // 1f. Accessibility navigation / scroll / type
+        planAccessibilityCommand(stripped, lower, detectedLanguage)?.let { return it }
 
         // 2. Follow-up context: "Ab search karo music" when YouTube was just opened
         val isSearchIntent = listOf("search karo", "search ", "khojo", "dhoondho", "dhundo").any { it in lower }
@@ -346,10 +382,7 @@ object TaskPlanner {
     }
 
     private fun extractAppToOpen(raw: String): String? {
-        val cleaned = raw
-            .replace(Regex("(?i)^nova[,\\s]+"), "")
-            .replace(Regex("(?i)^hey nova[,\\s]+"), "")
-            .trim()
+        val cleaned = stripWakePrefix(raw)
 
         val patterns = listOf(
             Regex("(?i)^open\\s+([a-zA-Z0-9 ._+]+)$"),
@@ -367,6 +400,192 @@ object TaskPlanner {
             }
         }
         return null
+    }
+
+    fun stripWakePrefix(raw: String): String {
+        return raw
+            .replace(Regex("(?i)^(hey\\s+neha|neha|hey\\s+nova|nova)[,\\s:]+"), "")
+            .trim()
+    }
+
+    private fun planCallCommand(raw: String, lower: String, lang: DetectedLanguage): NovaBrainResponse? {
+        when {
+            listOf("call uthao", "answer call", "pick up call", "phone uthao").any { it in lower } ->
+                return NovaBrainResponse(
+                    "Incoming call uthane ki koshish kar rahi hoon.",
+                    lang,
+                    listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.ANSWER_CALL, "Answer Incoming Call")),
+                    usedOfflineFallback = true,
+                    modelUsed = "Offline Rule Engine",
+                )
+            listOf("call reject", "reject call", "call decline").any { it in lower } ->
+                return NovaBrainResponse(
+                    "Incoming call reject kar rahi hoon.",
+                    lang,
+                    listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.REJECT_CALL, "Reject Incoming Call")),
+                    usedOfflineFallback = true,
+                    modelUsed = "Offline Rule Engine",
+                )
+            listOf("call kaat", "end call", "hang up", "disconnect call", "phone kaat").any { it in lower } ->
+                return NovaBrainResponse(
+                    "Call disconnect kar rahi hoon.",
+                    lang,
+                    listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.END_CALL, "End Active Call")),
+                    usedOfflineFallback = true,
+                    modelUsed = "Offline Rule Engine",
+                )
+            lower.contains("speaker on") || lower.contains("loudspeaker on") ->
+                return NovaBrainResponse(
+                    "Speaker on kar rahi hoon.",
+                    lang,
+                    listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.CALL_SPEAKER, "Turn Speaker ON", query = "on")),
+                    usedOfflineFallback = true,
+                    modelUsed = "Offline Rule Engine",
+                )
+            lower.contains("speaker off") || lower.contains("loudspeaker off") ->
+                return NovaBrainResponse(
+                    "Speaker off kar rahi hoon.",
+                    lang,
+                    listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.CALL_SPEAKER, "Turn Speaker OFF", query = "off")),
+                    usedOfflineFallback = true,
+                    modelUsed = "Offline Rule Engine",
+                )
+            lower.contains("unmute") ->
+                return NovaBrainResponse(
+                    "Mic unmute kar rahi hoon.",
+                    lang,
+                    listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.CALL_MUTE, "Unmute Call Mic", query = "off")),
+                    usedOfflineFallback = true,
+                    modelUsed = "Offline Rule Engine",
+                )
+            lower.contains("mute kar") || lower == "mute" ->
+                return NovaBrainResponse(
+                    "Mic mute kar rahi hoon.",
+                    lang,
+                    listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.CALL_MUTE, "Mute Call Mic", query = "on")),
+                    usedOfflineFallback = true,
+                    modelUsed = "Offline Rule Engine",
+                )
+            lower.contains("hold call") || lower.contains("call hold") ->
+                return NovaBrainResponse(
+                    "Call hold toggle kar rahi hoon.",
+                    lang,
+                    listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.CALL_HOLD, "Toggle Call Hold")),
+                    usedOfflineFallback = true,
+                    modelUsed = "Offline Rule Engine",
+                )
+        }
+
+        val hindiCallMatch = Regex("(?i)^(.+?)\\s+ko\\s+(?:call|phone)\\s+(?:lagao|karo|laga\\s+do|kar\\s+do)$").find(raw)
+        val engCallMatch = Regex("(?i)^call\\s+(.+)$").find(raw)
+        val target = (hindiCallMatch?.groupValues?.get(1) ?: engCallMatch?.groupValues?.get(1))?.trim().orEmpty()
+        if (target.isNotBlank() && !lower.contains("history") && !lower.contains("log") && !lower.contains("volume")) {
+            return NovaBrainResponse(
+                "Please confirm before I call $target.",
+                lang,
+                listOf(
+                    PlannedAction(
+                        id = UUID.randomUUID().toString(),
+                        type = NovaActionType.CALL_CONTACT,
+                        title = "Call $target",
+                        target = target,
+                        isSensitive = true,
+                        sensitivityReason = "Placing a phone call to $target requires your confirmation.",
+                    )
+                ),
+                usedOfflineFallback = true,
+                modelUsed = "Offline Rule Engine",
+            )
+        }
+        return null
+    }
+
+    fun planVolumeCommand(lower: String, lang: DetectedLanguage): NovaBrainResponse? {
+        if (listOf("phone silent", "silent mode", "silent kar").any { it in lower }) {
+            return NovaBrainResponse(
+                "Phone silent karne ki koshish kar rahi hoon.",
+                lang,
+                listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.SET_RINGER_MODE, "Set Silent Mode", target = "silent")),
+                usedOfflineFallback = true,
+                modelUsed = "Offline Rule Engine",
+            )
+        }
+        if (listOf("vibrate mode", "vibrate kar").any { it in lower }) {
+            return NovaBrainResponse(
+                "Vibrate mode set kar rahi hoon.",
+                lang,
+                listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.SET_RINGER_MODE, "Set Vibrate Mode", target = "vibrate")),
+                usedOfflineFallback = true,
+                modelUsed = "Offline Rule Engine",
+            )
+        }
+        if (!lower.contains("volume") && !lower.contains("awaaz") && !lower.contains("awaz")) return null
+
+        val stream = when {
+            lower.contains("ring") -> "ring"
+            lower.contains("alarm") -> "alarm"
+            lower.contains("call") -> "call"
+            lower.contains("notif") -> "notification"
+            else -> "media"
+        }
+
+        if (lower.contains("full") || lower.contains("max") || lower.contains("100")) {
+            return NovaBrainResponse(
+                "$stream volume 100% kar rahi hoon.",
+                lang,
+                listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.SET_VOLUME, "Set $stream volume to 100%", target = stream, hour = 100)),
+                usedOfflineFallback = true,
+                modelUsed = "Offline Rule Engine",
+            )
+        }
+        val pctMatch = Regex("(\\d{1,3})\\s*(?:%|percent)?").find(lower)
+        if (pctMatch != null && (lower.contains("percent") || lower.contains("%") || lower.contains("kar do") || lower.contains("set"))) {
+            val pct = pctMatch.groupValues[1].toIntOrNull()?.coerceIn(0, 100) ?: 50
+            return NovaBrainResponse(
+                "$stream volume $pct% set kar rahi hoon.",
+                lang,
+                listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.SET_VOLUME, "Set $stream volume to $pct%", target = stream, hour = pct)),
+                usedOfflineFallback = true,
+                modelUsed = "Offline Rule Engine",
+            )
+        }
+        if (listOf("badhao", "increase", "up", "tez", "zyada", "jyada").any { it in lower }) {
+            return NovaBrainResponse(
+                "$stream volume badha rahi hoon.",
+                lang,
+                listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.VOLUME_UP, "Increase $stream volume", target = stream)),
+                usedOfflineFallback = true,
+                modelUsed = "Offline Rule Engine",
+            )
+        }
+        if (listOf("kam", "decrease", "down", "low", "dheere").any { it in lower }) {
+            return NovaBrainResponse(
+                "$stream volume kam kar rahi hoon.",
+                lang,
+                listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.VOLUME_DOWN, "Decrease $stream volume", target = stream)),
+                usedOfflineFallback = true,
+                modelUsed = "Offline Rule Engine",
+            )
+        }
+        return null
+    }
+
+    private fun planAccessibilityCommand(raw: String, lower: String, lang: DetectedLanguage): NovaBrainResponse? {
+        return when {
+            lower.contains("neeche scroll") || lower.contains("scroll down") || lower.contains("niche scroll") ->
+                NovaBrainResponse("Neeche scroll kar rahi hoon.", lang, listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.SCROLL_SCREEN, "Scroll Down", target = "down")), usedOfflineFallback = true, modelUsed = "Offline Rule Engine")
+            lower.contains("upar scroll") || lower.contains("scroll up") ->
+                NovaBrainResponse("Upar scroll kar rahi hoon.", lang, listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.SCROLL_SCREEN, "Scroll Up", target = "up")), usedOfflineFallback = true, modelUsed = "Offline Rule Engine")
+            lower == "back" || lower.contains("back jao") || lower.contains("go back") ->
+                NovaBrainResponse("Back ja rahi hoon.", lang, listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.NAV_BACK, "Navigate Back")), usedOfflineFallback = true, modelUsed = "Offline Rule Engine")
+            lower == "home" || lower.contains("home jao") || lower.contains("go home") ->
+                NovaBrainResponse("Home screen par ja rahi hoon.", lang, listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.NAV_HOME, "Navigate Home")), usedOfflineFallback = true, modelUsed = "Offline Rule Engine")
+            lower.contains("type karo") -> {
+                val txt = raw.replace(Regex("(?i)(search mein|mein|type karo)"), "").trim()
+                if (txt.isNotBlank()) NovaBrainResponse("\"$txt\" type kar rahi hoon.", lang, listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.TYPE_TEXT, "Type text", target = "", query = txt)), usedOfflineFallback = true, modelUsed = "Offline Rule Engine") else null
+            }
+            else -> null
+        }
     }
 
     private fun extractSearchQuery(raw: String): String {

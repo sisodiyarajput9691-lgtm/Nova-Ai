@@ -37,7 +37,13 @@ import com.example.device.DeviceTelemetry
 import com.example.device.InstalledAppInfo
 import com.example.device.PermissionManager
 import com.example.device.PermissionSnapshot
+import com.example.device.VolumeControlManager
 import com.example.memory.MemoryManager
+import com.example.neha.NehaAssistantState
+import com.example.neha.NehaRuntimeState
+import com.example.neha.NehaVoiceService
+import com.example.telecom.CallController
+import com.example.telecom.NehaCallUiState
 import com.example.reminders.ReminderManager
 import com.example.voice.SpeechRecognitionManager
 import com.example.voice.TextToSpeechManager
@@ -67,13 +73,16 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
     val storageManager = SecureStorageManager(application)
     val permissionManager = PermissionManager(application)
     val deviceControlManager = DeviceControlManager(application)
+    val volumeControlManager = VolumeControlManager(application)
     val memoryManager = MemoryManager(database.memoryDao())
     val reminderManager = ReminderManager(application, database.reminderDao(), database.noteDao())
 
     private val aiEngine: AIEngine = FirebaseAIEngine(application)
     val screenUnderstandingManager = ScreenUnderstandingManager(application, aiEngine)
     val automationManager = AutomationManager(
+        context = application,
         deviceControlManager = deviceControlManager,
+        volumeControlManager = volumeControlManager,
         permissionManager = permissionManager,
         screenUnderstandingManager = screenUnderstandingManager,
         reminderManager = reminderManager,
@@ -111,6 +120,8 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val voiceState: StateFlow<VoiceUiState> = voiceConversationManager.state
+    val nehaRuntimeState: StateFlow<NehaRuntimeState> = NehaAssistantState.state
+    val callState: StateFlow<NehaCallUiState> = CallController.callState
     val availableVoices: StateFlow<List<TtsVoiceOption>> = voiceConversationManager.availableVoices
     val screenSnapshot: StateFlow<ScreenSnapshot?> = screenUnderstandingManager.latestAccessibilitySnapshot
     val isAccessibilityConnected: StateFlow<Boolean> = screenUnderstandingManager.isAccessibilityConnected
@@ -196,7 +207,7 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
     fun startVoiceConversation() {
         refreshDeviceAndPermissions()
         if (!_permissions.value.microphoneGranted) {
-            voiceConversationManager.reportError("Microphone permission is not granted. Enable Microphone to talk with NOVA.")
+            voiceConversationManager.reportError("Microphone permission is not granted. Enable Microphone to talk with NEHA.")
             return
         }
         voiceConversationManager.startListening { recognizedText ->
@@ -236,7 +247,7 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
             if (speakReply) {
                 voiceConversationManager.markProcessing(trimmed)
             }
-            _aiBusyStatus.value = if (online) "NOVA Brain reasoning..." else "Offline router analyzing..."
+            _aiBusyStatus.value = if (online) "NEHA Brain reasoning..." else "Offline router analyzing..."
 
             chatDao.insert(
                 ChatMessageEntity(
@@ -385,7 +396,7 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "NOVA AI inference timed out", e)
-                val msg = "NOVA AI timed out waiting for a response. Please check your connection and try again."
+                val msg = "NEHA AI timed out waiting for a response. Please check your connection and try again."
                 _aiErrorBanner.value = msg
                 chatDao.insert(
                     ChatMessageEntity(
@@ -400,7 +411,7 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "NOVA AI command failed", e)
-                val msg = e.localizedMessage ?: "NOVA AI encountered an unexpected error."
+                val msg = e.localizedMessage ?: "NEHA AI encountered an unexpected error."
                 _aiErrorBanner.value = msg
                 chatDao.insert(
                     ChatMessageEntity(
@@ -772,6 +783,85 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun completePermissionsReview() {
         viewModelScope.launch { storageManager.setPermissionsReviewed(true) }
+    }
+
+    fun completePermissionsReview() {
+        viewModelScope.launch { storageManager.setPermissionsReviewed(true) }
+    }
+
+    // Unified NEHA Foreground Service & Dual Wake-Word Controls
+    fun startNehaStandby() {
+        refreshDeviceAndPermissions()
+        if (!_permissions.value.microphoneGranted) {
+            _toastMessage.value = "Grant Microphone permission first."
+            return
+        }
+        NehaVoiceService.sendAction(getApplication(), NehaVoiceService.ACTION_START_STANDBY)
+    }
+
+    fun pauseOrResumeNehaStandby() {
+        val paused = NehaAssistantState.state.value.isPaused
+        val action = if (paused) NehaVoiceService.ACTION_RESUME else NehaVoiceService.ACTION_PAUSE
+        NehaVoiceService.sendAction(getApplication(), action)
+    }
+
+    fun startOrEndGeminiLive() {
+        refreshDeviceAndPermissions()
+        if (!_permissions.value.microphoneGranted) {
+            _toastMessage.value = "Grant Microphone permission first."
+            return
+        }
+        NehaVoiceService.sendAction(getApplication(), NehaVoiceService.ACTION_TALK_NOW)
+    }
+
+    fun stopNehaAssistant() {
+        NehaVoiceService.sendAction(getApplication(), NehaVoiceService.ACTION_STOP_ALL)
+    }
+
+    fun emergencyStopNeha() {
+        stopAllVoice()
+        stopActiveTask()
+        NehaVoiceService.sendAction(getApplication(), NehaVoiceService.ACTION_EMERGENCY_STOP)
+        _toastMessage.value = "Emergency stop: mic, voice & AI sessions stopped."
+    }
+
+    fun confirmNehaPendingAction() {
+        NehaVoiceService.sendAction(getApplication(), NehaVoiceService.ACTION_CONFIRM_PENDING)
+    }
+
+    fun cancelNehaPendingAction() {
+        NehaVoiceService.sendAction(getApplication(), NehaVoiceService.ACTION_CANCEL_PENDING)
+    }
+
+    fun toggleAiCallConversation() {
+        val active = NehaAssistantState.state.value.isAiCallModeActive
+        val action = if (active) NehaVoiceService.ACTION_STOP_AI_CALL else NehaVoiceService.ACTION_START_AI_CALL
+        NehaVoiceService.sendAction(getApplication(), action)
+    }
+
+    fun setLiveModelName(modelName: String) {
+        viewModelScope.launch { storageManager.setLiveModelName(modelName) }
+    }
+
+    fun setLiveVoiceName(voiceName: String) {
+        viewModelScope.launch { storageManager.setLiveVoiceName(voiceName) }
+    }
+
+    fun setWakeSensitivity(heyNehaThreshold: Float, nehaThreshold: Float, boost: Float) {
+        viewModelScope.launch {
+            storageManager.setWakeSensitivity(heyNehaThreshold, nehaThreshold, boost)
+            if (NehaAssistantState.state.value.isStandbyEnabled && !NehaAssistantState.state.value.isGeminiLiveConnected) {
+                NehaVoiceService.sendAction(getApplication(), NehaVoiceService.ACTION_RELOAD_KWS)
+            }
+        }
+    }
+
+    fun setAutoSleepSeconds(seconds: Int) {
+        viewModelScope.launch { storageManager.setAutoSleepSeconds(seconds) }
+    }
+
+    fun setSpeakWakeGreeting(enabled: Boolean) {
+        viewModelScope.launch { storageManager.setSpeakWakeGreeting(enabled) }
     }
 
     override fun onCleared() {
