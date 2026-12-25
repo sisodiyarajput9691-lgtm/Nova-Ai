@@ -14,6 +14,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Rolling-window circuit breaker to prevent infinite restart loops if the isolated
@@ -82,8 +83,7 @@ class WakeWordRemoteClient(
     @Volatile
     private var pendingInit: CompletableDeferred<Boolean>? = null
 
-    @Volatile
-    private var pendingDetection: WakeDetection? = null
+    private val pendingDetection = AtomicReference<WakeDetection?>(null)
 
     private val replyHandler = object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
@@ -105,12 +105,14 @@ class WakeWordRemoteClient(
                     val tag = msg.data.getString(WakeWordProcessService.KEY_RAW_TAG).orEmpty()
                     val phrase = msg.data.getString(WakeWordProcessService.KEY_DISPLAY_PHRASE).orEmpty()
                     if (tag.isNotBlank()) {
-                        pendingDetection = WakeDetection(
+                        val hit = WakeDetection(
                             rawTag = tag,
                             displayPhrase = phrase.ifBlank {
                                 if (tag.equals("HEY_NEHA", ignoreCase = true)) "Hey Neha" else "Neha"
                             },
                         )
+                        pendingDetection.set(hit)
+                        NehaAssistantState.log("WakeWord", "IPC received wake hit: ${hit.displayPhrase} (req=$reqId)")
                     }
                 }
 
@@ -190,7 +192,10 @@ class WakeWordRemoteClient(
         val messenger = serviceMessenger ?: return false
         val initDeferred = CompletableDeferred<Boolean>()
         pendingInit = initDeferred
-        pendingDetection = null
+        // Do not drop an already-arrived wake detection during an in-place threshold reload.
+        if (!allowResetCircuit) {
+            pendingDetection.set(null)
+        }
         inFlight.set(false)
 
         val msg = Message.obtain(null, WakeWordProcessService.MSG_INIT).apply {
@@ -215,9 +220,9 @@ class WakeWordRemoteClient(
     }
 
     fun feedPcmAndPollDetection(buffer: ShortArray, count: Int): WakeDetection? {
-        val hit = pendingDetection
+        val hit = pendingDetection.getAndSet(null)
         if (hit != null) {
-            pendingDetection = null
+            NehaAssistantState.log("WakeWord", "Consumed wake hit for Live start: ${hit.displayPhrase}")
             return hit
         }
         if (count <= 0) return null
@@ -245,7 +250,7 @@ class WakeWordRemoteClient(
     }
 
     fun resetStream() {
-        pendingDetection = null
+        pendingDetection.set(null)
         inFlight.set(false)
         val messenger = serviceMessenger ?: return
         runCatching {
@@ -255,7 +260,7 @@ class WakeWordRemoteClient(
 
     fun release() {
         intentionalUnbind = true
-        pendingDetection = null
+        pendingDetection.set(null)
         inFlight.set(false)
         serviceMessenger?.let { messenger ->
             runCatching {

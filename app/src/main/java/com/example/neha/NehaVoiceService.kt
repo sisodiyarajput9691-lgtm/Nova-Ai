@@ -10,14 +10,19 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.telephony.PhoneStateListener
+import android.telephony.TelephonyCallback
+import android.telephony.TelephonyManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.ai.GeminiRestClient
 import com.example.automation.NovaAccessibilityService
 import com.example.data.local.ActionVerificationStatus
 import com.example.data.local.ChatMessageEntity
@@ -26,8 +31,10 @@ import com.example.data.local.MemoryEntity
 import com.example.data.local.NovaDatabase
 import com.example.data.local.NovaPreferences
 import com.example.data.local.RecurrenceType
+import com.example.data.local.SecureKeyStore
 import com.example.data.local.SecureStorageManager
 import com.example.data.local.TaskLogEntity
+import com.example.device.ActivityLauncherHelper
 import com.example.device.DeviceControlManager
 import com.example.device.VolumeControlManager
 import com.example.notifications.NehaNotificationListenerService
@@ -43,11 +50,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Collections
+import java.util.Date
 import java.util.Locale
+import kotlin.coroutines.coroutineContext
 
 /**
  * THE SINGLE persistent microphone Foreground Service for Neha.
@@ -88,6 +100,34 @@ class NehaVoiceService : Service() {
     private var preRollCaptureJob: Job? = null
     private var idleWatchJob: Job? = null
     private var callObserverJob: Job? = null
+    private var autoAnswerJob: Job? = null
+    private var aiCallMaxDurationJob: Job? = null
+
+    private var telephonyManager: TelephonyManager? = null
+    private var telephonyCallback: Any? = null
+    @Suppress("DEPRECATION")
+    private var legacyPhoneStateListener: PhoneStateListener? = null
+
+    @Volatile
+    private var autoAnsweredPendingLive = false
+
+    @Volatile
+    private var aiCallIsAutoAnswered = false
+
+    @Volatile
+    private var aiCallStartedAtMs = 0L
+
+    @Volatile
+    private var aiCallCallerName = ""
+
+    @Volatile
+    private var aiCallCallerNumber = ""
+
+    @Volatile
+    private var savedMediaVolumeBeforeAiCall: Int? = null
+
+    private val aiCallTranscript: MutableList<Pair<String, String>> =
+        Collections.synchronizedList(mutableListOf())
 
     @Volatile
     private var standbyEnabled = false
@@ -183,6 +223,7 @@ class NehaVoiceService : Service() {
         }
 
         observeCallLifecycle()
+        registerTelephonyFallback()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -226,10 +267,12 @@ class NehaVoiceService : Service() {
 
             ACTION_PAUSE -> {
                 pausedByUser = true
+                cancelAutoAnswerCountdown()
                 NehaAssistantState.setServiceFlags(paused = true)
-                wakeJob?.cancel()
+                val wj = wakeJob
                 wakeJob = null
                 scope.launch {
+                    cancelAndJoinIfOther(wj)
                     if (liveActive) stopLiveSessionResources()
                     audioEngine.stopMicrophone()
                     NehaAssistantState.updatePhase(NehaServicePhase.PAUSED, "Listening paused by user")
@@ -265,21 +308,39 @@ class NehaVoiceService : Service() {
                 scope.launch { endLiveAndResumeIfAllowed() }
             }
 
+            ACTION_CANCEL_AUTO_ANSWER -> {
+                cancelAutoAnswerCountdown()
+                NehaAssistantState.log("CallSync", "User cancelled auto-answer for current ringing call")
+                updateNotification("Auto-answer cancelled")
+            }
+
             ACTION_START_AI_CALL -> {
-                val callPhase = CallController.callState.value.phase
-                if (callPhase != NehaCallPhase.ACTIVE) {
+                cancelAutoAnswerCountdown()
+                val callState = CallController.callState.value
+                if (callState.phase != NehaCallPhase.ACTIVE) {
                     NehaAssistantState.setError("AI Call Conversation can only start during an active phone call.")
                     return START_NOT_STICKY
                 }
                 acquireWakeLock()
+                aiCallCallerName = callState.callerName
+                aiCallCallerNumber = callState.callerNumber
+                aiCallStartedAtMs = System.currentTimeMillis()
+                aiCallTranscript.clear()
                 CallController.setSpeaker(this, true)
+                boostMediaVolumeForAiCall()
                 scope.launch {
-                    startLiveSession(wakePhrase = null, initialText = null, forAiCall = true)
+                    startLiveSession(
+                        wakePhrase = null,
+                        initialText = null,
+                        forAiCall = true,
+                        isAutoAnsweredCall = false,
+                    )
                 }
             }
 
             ACTION_STOP_AI_CALL -> {
                 if (aiCallMode) {
+                    finalizeAiCallSummaryIfNeeded()
                     scope.launch { endLiveAndResumeIfAllowed() }
                 }
             }
@@ -388,15 +449,55 @@ class NehaVoiceService : Service() {
 
                 when (phase) {
                     NehaCallPhase.RINGING -> {
-                        // Keep offline wake word alive during RINGING so "Neha, call uthao" works.
-                        NehaAssistantState.log("CallSync", "Incoming call ringing (${callUi.callerName.ifBlank { callUi.callerNumber }})")
+                        val callerLabel = callUi.callerName.ifBlank { callUi.callerNumber.ifBlank { "Unknown Caller" } }
+                        NehaAssistantState.log("CallSync", "Incoming call ringing ($callerLabel, known=${callUi.isKnownContact})")
+                        scheduleAutoAnswerIfEnabled(callUi.callerName, callUi.callerNumber, callUi.isKnownContact)
                     }
 
-                    NehaCallPhase.DIALING, NehaCallPhase.ACTIVE, NehaCallPhase.HOLDING -> {
+                    NehaCallPhase.DIALING, NehaCallPhase.HOLDING -> {
+                        cancelAutoAnswerCountdown()
                         if (!aiCallMode) {
                             pausedForCall = true
-                            wakeJob?.cancel()
+                            val wj = wakeJob
                             wakeJob = null
+                            cancelAndJoinIfOther(wj)
+                            if (liveActive) {
+                                stopLiveSessionResources()
+                            } else {
+                                audioEngine.stopMicrophone()
+                            }
+                            NehaAssistantState.updatePhase(NehaServicePhase.PAUSED, "Mic paused during phone call")
+                            updateNotification("Mic paused during call")
+                            NehaAssistantState.log("CallSync", "Paused NEHA mic to avoid conflicting with cellular call")
+                        }
+                    }
+
+                    NehaCallPhase.ACTIVE -> {
+                        autoAnswerJob?.cancel()
+                        autoAnswerJob = null
+                        if (autoAnsweredPendingLive) {
+                            autoAnsweredPendingLive = false
+                            pausedForCall = false
+                            aiCallCallerName = callUi.callerName.ifBlank { aiCallCallerName }
+                            aiCallCallerNumber = callUi.callerNumber.ifBlank { aiCallCallerNumber }
+                            aiCallStartedAtMs = System.currentTimeMillis()
+                            aiCallTranscript.clear()
+                            acquireWakeLock()
+                            CallController.setSpeaker(this@NehaVoiceService, true)
+                            boostMediaVolumeForAiCall()
+                            NehaAssistantState.log("CallSync", "Auto-answered call is ACTIVE; starting AI Call Receptionist on speakerphone")
+                            delay(450L)
+                            startLiveSession(
+                                wakePhrase = null,
+                                initialText = null,
+                                forAiCall = true,
+                                isAutoAnsweredCall = true,
+                            )
+                        } else if (!aiCallMode) {
+                            pausedForCall = true
+                            val wj = wakeJob
+                            wakeJob = null
+                            cancelAndJoinIfOther(wj)
                             if (liveActive) {
                                 stopLiveSessionResources()
                             } else {
@@ -409,18 +510,171 @@ class NehaVoiceService : Service() {
                     }
 
                     NehaCallPhase.IDLE, NehaCallPhase.DISCONNECTED -> {
+                        cancelAutoAnswerCountdown()
                         val wasPausedForCall = pausedForCall
                         pausedForCall = false
                         if (aiCallMode) {
-                            NehaAssistantState.log("CallSync", "Call ended; stopping experimental AI Call Mode")
+                            NehaAssistantState.log("CallSync", "Call ended; finalizing AI Call Mode & saving summary")
+                            finalizeAiCallSummaryIfNeeded()
                             endLiveAndResumeIfAllowed()
-                        } else if (wasPausedForCall && standbyEnabled && !pausedByUser && !liveActive) {
-                            delay(600L)
-                            startOfflineWakeWord()
+                        } else {
+                            restoreMediaVolumeAfterAiCall()
+                            if (wasPausedForCall && standbyEnabled && !pausedByUser && !liveActive) {
+                                delay(600L)
+                                startOfflineWakeWord()
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+
+    private fun scheduleAutoAnswerIfEnabled(callerName: String, callerNumber: String, isKnownContact: Boolean) {
+        autoAnswerJob?.cancel()
+        autoAnswerJob = null
+        autoAnsweredPendingLive = false
+
+        val prefs = currentPrefs
+        if (!AiCallReceptionistHelper.shouldAutoAnswer(
+                enabled = prefs.autoAnswerAiCallEnabled,
+                callerScope = prefs.autoAnswerCallerScope,
+                isKnownContact = isKnownContact,
+            )
+        ) {
+            return
+        }
+        if (!hasMicPermission()) {
+            NehaAssistantState.log("CallSync", "Auto-answer skipped: Microphone permission missing")
+            return
+        }
+        if (!SecureKeyStore(this).hasApiKey()) {
+            NehaAssistantState.log("CallSync", "Auto-answer skipped: No Gemini API key saved")
+            ActivityLauncherHelper.postTapToOpenNotification(
+                context = this,
+                intent = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                title = "Auto AI Call skipped",
+                text = "Save your Gemini API key in Settings so Neha can answer calls.",
+            )
+            return
+        }
+
+        val delaySec = AiCallReceptionistHelper.clampDelaySeconds(prefs.autoAnswerDelaySeconds)
+        val callerLabel = callerName.ifBlank { callerNumber.ifBlank { "Incoming Call" } }
+        aiCallCallerName = callerName
+        aiCallCallerNumber = callerNumber
+        NehaAssistantState.log("CallSync", "Auto-answer scheduled in ${delaySec}s for $callerLabel")
+        updateNotification("Incoming call • Neha answering in ${delaySec}s", includeCancelAutoAnswer = true)
+
+        autoAnswerJob = scope.launch {
+            delay(delaySec * 1000L)
+            if (!isActive) return@launch
+            if (!currentPrefs.autoAnswerAiCallEnabled) return@launch
+            if (CallController.callState.value.phase != NehaCallPhase.RINGING) return@launch
+
+            autoAnsweredPendingLive = true
+            NehaAssistantState.log("CallSync", "Auto-answering unanswered call from $callerLabel")
+            val res = CallController.answerCall(this@NehaVoiceService)
+            NehaAssistantState.log("CallSync", "answerCall result: ${res.status} - ${res.message}")
+            if (res.status == ActionVerificationStatus.FAILED || res.status == ActionVerificationStatus.AWAITING_PERMISSION) {
+                autoAnsweredPendingLive = false
+                updateNotification("Auto-answer failed: ${res.message.take(36)}")
+                return@launch
+            }
+            // Clear pending flag if Telecom never transitions to ACTIVE within 7 seconds
+            delay(7_000L)
+            if (autoAnsweredPendingLive) {
+                autoAnsweredPendingLive = false
+                NehaAssistantState.log("CallSync", "Auto-answer timed out waiting for ACTIVE call state")
+            }
+        }
+    }
+
+    private fun cancelAutoAnswerCountdown() {
+        autoAnswerJob?.cancel()
+        autoAnswerJob = null
+        autoAnsweredPendingLive = false
+    }
+
+    private fun boostMediaVolumeForAiCall() {
+        runCatching {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val current = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val target = (max * 0.80f).toInt().coerceIn(1, max)
+            if (savedMediaVolumeBeforeAiCall == null) {
+                savedMediaVolumeBeforeAiCall = current
+            }
+            if (current < target) {
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                NehaAssistantState.log("Audio", "Boosted speaker media volume $current -> $target/$max for AI Call")
+            }
+        }
+    }
+
+    private fun restoreMediaVolumeAfterAiCall() {
+        val prev = savedMediaVolumeBeforeAiCall ?: return
+        savedMediaVolumeBeforeAiCall = null
+        runCatching {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, prev, 0)
+            NehaAssistantState.log("Audio", "Restored media volume to $prev")
+        }
+    }
+
+    private fun registerTelephonyFallback() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val tm = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager ?: return
+        telephonyManager = tm
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val cb = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
+                    override fun onCallStateChanged(state: Int) {
+                        CallController.onTelephonyCallStateChanged(this@NehaVoiceService, state, null)
+                    }
+                }
+                telephonyCallback = cb
+                tm.registerTelephonyCallback(mainExecutor, cb)
+            } else {
+                @Suppress("DEPRECATION")
+                val listener = object : PhoneStateListener() {
+                    @Deprecated("Deprecated in Java")
+                    override fun onCallStateChanged(state: Int, phoneNumber: String?) {
+                        CallController.onTelephonyCallStateChanged(this@NehaVoiceService, state, phoneNumber)
+                    }
+                }
+                legacyPhoneStateListener = listener
+                @Suppress("DEPRECATION")
+                tm.listen(listener, PhoneStateListener.LISTEN_CALL_STATE)
+            }
+            NehaAssistantState.log("Telecom", "Registered telephony call-state fallback listener")
+        }.onFailure {
+            NehaAssistantState.log("Telecom", "Telephony fallback listener failed: ${it.message}")
+        }
+    }
+
+    private fun unregisterTelephonyFallback() {
+        val tm = telephonyManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (telephonyCallback as? TelephonyCallback)?.let { tm.unregisterTelephonyCallback(it) }
+                telephonyCallback = null
+            } else {
+                @Suppress("DEPRECATION")
+                legacyPhoneStateListener?.let { tm.listen(it, PhoneStateListener.LISTEN_NONE) }
+                legacyPhoneStateListener = null
+            }
+        }
+        telephonyManager = null
+    }
+
+    private suspend fun cancelAndJoinIfOther(job: Job?) {
+        if (job != null && job !== coroutineContext[Job]) {
+            job.cancelAndJoin()
         }
     }
 
@@ -514,7 +768,7 @@ class NehaVoiceService : Service() {
             }
 
             if (detectedPhrase != null && isActive && !pausedByUser && !liveActive) {
-                startLiveSession(wakePhrase = detectedPhrase, initialText = null, forAiCall = false)
+                startLiveSession(wakePhrase = detectedPhrase, initialText = null, forAiCall = false, isAutoAnsweredCall = false)
             }
         }
     }
@@ -523,15 +777,23 @@ class NehaVoiceService : Service() {
         wakePhrase: String?,
         initialText: String?,
         forAiCall: Boolean,
+        isAutoAnsweredCall: Boolean = false,
     ) {
-        wakeJob?.cancel()
+        val prevWake = wakeJob
         wakeJob = null
-        liveMicJob?.cancel()
+        val prevPreRoll = preRollCaptureJob
+        preRollCaptureJob = null
+        val prevLiveMic = liveMicJob
+        liveMicJob = null
+        cancelAndJoinIfOther(prevWake)
+        cancelAndJoinIfOther(prevPreRoll)
+        cancelAndJoinIfOther(prevLiveMic)
         audioEngine.stopMicrophone()
         audioEngine.clearPreRoll()
 
         liveActive = true
         aiCallMode = forAiCall
+        aiCallIsAutoAnswered = forAiCall && isAutoAnsweredCall
         isMuted = false
         lastLiveError = null
         serverInteractionInProgress = false
@@ -548,7 +810,34 @@ class NehaVoiceService : Service() {
             if (forAiCall) NehaServicePhase.AI_CALL_ACTIVE else NehaServicePhase.CONNECTING_LIVE,
             if (wakePhrase != null) "Woke on \"$wakePhrase\" • Connecting Gemini Live…" else "Connecting to Gemini Live…",
         )
-        updateNotification(if (forAiCall) "AI Call Mode Active" else "Connecting to NEHA…")
+        updateNotification(if (forAiCall) "AI Call Receptionist ACTIVE" else "Connecting to NEHA…")
+
+        // When woken outside the app, show Neha's Voice screen (or a tap-to-open heads-up notification fallback on Vivo).
+        if (wakePhrase != null && !forAiCall && !ActivityLauncherHelper.isAppInForeground(this)) {
+            val openVoiceIntent = Intent(this, MainActivity::class.java).apply {
+                putExtra(MainActivity.EXTRA_OPEN_VOICE, true)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            if (currentPrefs.openAppOnBackgroundWake) {
+                val outcome = ActivityLauncherHelper.launchActivity(
+                    context = this,
+                    intent = openVoiceIntent,
+                    fallbackTitle = "Neha is listening ($wakePhrase)",
+                    fallbackText = "Tap to open voice screen",
+                )
+                NehaAssistantState.log(
+                    "WakeUI",
+                    "Background wake launch: dispatched=${outcome.dispatched}, a11y=${outcome.usedAccessibilityContext}, fallbackNotif=${outcome.postedTapFallback}, err=${outcome.error ?: "none"}",
+                )
+            } else {
+                ActivityLauncherHelper.postTapToOpenNotification(
+                    context = this,
+                    intent = openVoiceIntent,
+                    title = "Neha is listening ($wakePhrase)",
+                    text = "Tap to open voice screen",
+                )
+            }
+        }
 
         // Buffer spoken words while Gemini Live handshake completes so commands right after "Neha" aren't clipped.
         if (wakePhrase != null && !forAiCall) {
@@ -560,14 +849,30 @@ class NehaVoiceService : Service() {
         val ok = liveManager.connect(
             modelName = prefs.liveModelName,
             voiceName = prefs.liveVoiceName,
-            systemPrompt = buildLiveSystemPrompt(wakePhrase, forAiCall),
+            systemPrompt = buildLiveSystemPrompt(wakePhrase, forAiCall, isAutoAnsweredCall),
         )
         if (!ok) {
             delay(1500L)
             endLiveAndResumeIfAllowed()
             return
         }
-        startIdleWatchdog()
+        if (forAiCall) {
+            startAiCallMaxDurationGuard()
+        } else {
+            startIdleWatchdog()
+        }
+    }
+
+    private fun startAiCallMaxDurationGuard() {
+        aiCallMaxDurationJob?.cancel()
+        aiCallMaxDurationJob = scope.launch {
+            delay(AiCallReceptionistHelper.MAX_AI_CALL_DURATION_MS)
+            if (isActive && liveActive && aiCallMode) {
+                NehaAssistantState.log("CallSync", "AI Call reached 5m safety cap; ending call session")
+                finalizeAiCallSummaryIfNeeded()
+                endLiveAndResumeIfAllowed()
+            }
+        }
     }
 
     private fun startPreRollCapture() {
@@ -594,15 +899,16 @@ class NehaVoiceService : Service() {
 
     private fun onLiveSetupReady() {
         scope.launch {
-            preRollCaptureJob?.cancel()
+            val prevPreRoll = preRollCaptureJob
             preRollCaptureJob = null
+            cancelAndJoinIfOther(prevPreRoll)
             lastActivityMs = System.currentTimeMillis()
             NehaAssistantState.setServiceFlags(liveConnected = true)
             NehaAssistantState.updatePhase(
                 if (aiCallMode) NehaServicePhase.AI_CALL_ACTIVE else NehaServicePhase.GEMINI_CONNECTED,
-                if (aiCallMode) "AI Call Mode active (speakerphone route)" else "Gemini Live listening",
+                if (aiCallMode) "AI Call Receptionist active (speakerphone)" else "Gemini Live listening",
             )
-            updateNotification(if (aiCallMode) "AI Call Conversation ACTIVE" else "NEHA Live listening")
+            updateNotification(if (aiCallMode) "AI Call Receptionist ACTIVE" else "NEHA Live listening")
 
             // Flush pre-roll PCM captured while connecting so "Neha, volume kam karo" arrives intact.
             val buffered = audioEngine.drainPreRoll()
@@ -622,8 +928,16 @@ class NehaVoiceService : Service() {
 
             when {
                 !preset.isNullOrBlank() -> liveManager.sendTextPrompt(preset, true)
+                aiCallMode && aiCallIsAutoAnswered -> {
+                    val callerLabel = aiCallCallerName.ifBlank { aiCallCallerNumber.ifBlank { "the caller" } }
+                    val owner = currentPrefs.aiCallOwnerName.trim().ifBlank { "mere owner" }
+                    liveManager.sendTextPrompt(
+                        "Incoming call from '$callerLabel' was just auto-answered on speakerphone. Greet warmly right now in 1–2 short natural Hinglish sentences as Neha, $owner ki AI assistant, and politely ask their purpose or message.",
+                        turnComplete = true,
+                    )
+                }
                 aiCallMode -> liveManager.sendTextPrompt(
-                    "Experimental AI Call Conversation started on speakerphone. Greet briefly in 1 short sentence and listen to the call.",
+                    "AI Call Receptionist started on speakerphone. Greet politely in 1 short Hinglish sentence as Neha and ask how you can help.",
                     turnComplete = true,
                 )
                 wake != null && currentPrefs.speakWakeGreeting && !hasPreRollSpeech -> {
@@ -656,8 +970,8 @@ class NehaVoiceService : Service() {
                     if (read > 0) {
                         if (!isMuted && liveManager.isReady()) {
                             val level = NehaAudioEngine.computeRmsLevel(chunk, read)
-                            // In AI Call Mode, suppress near-silent feedback while NEHA is speaking
-                            if (aiCallMode && audioEngine.isModelAudioPlaying && level < 0.25f) {
+                            // In AI Call Mode, suppress speakerphone echo while NEHA's queued AudioTrack is still draining
+                            if (aiCallMode && audioEngine.isModelAudioPlaying && level < 0.30f) {
                                 continue
                             }
                             NehaAssistantState.setAudioLevel(level)
@@ -715,7 +1029,8 @@ class NehaVoiceService : Service() {
 
     private fun onLiveTurnComplete() {
         lastActivityMs = System.currentTimeMillis()
-        audioEngine.markPlaybackIdle()
+        // Keep drain-time echo gating active until queued speaker PCM finishes playing.
+        audioEngine.markModelTurnComplete()
         commitBothTranscripts()
         if (safetyGate.hasPending()) {
             NehaAssistantState.updatePhase(NehaServicePhase.ATTENTION_REQUIRED, "Confirmation needed")
@@ -733,9 +1048,16 @@ class NehaVoiceService : Service() {
         val text = NehaAssistantState.state.value.liveUserTranscript.trim()
         if (text.isEmpty()) return
         NehaAssistantState.clearUserStreamingOnly()
+        if (aiCallMode) {
+            aiCallTranscript.add("Caller" to text)
+        }
         scope.launch {
             database.chatMessageDao().insert(
-                ChatMessageEntity(role = "user", content = text, detectedLanguage = "LIVE")
+                ChatMessageEntity(
+                    role = "user",
+                    content = if (aiCallMode) "[Call] $text" else text,
+                    detectedLanguage = if (aiCallMode) "AI_CALL" else "LIVE",
+                )
             )
         }
     }
@@ -743,18 +1065,114 @@ class NehaVoiceService : Service() {
     private fun commitBothTranscripts() {
         val user = NehaAssistantState.state.value.liveUserTranscript.trim()
         val ai = NehaAssistantState.state.value.liveAssistantTranscript.trim()
+        val inCall = aiCallMode
         NehaAssistantState.clearStreamingTranscripts()
+        if (inCall) {
+            if (user.isNotEmpty()) aiCallTranscript.add("Caller" to user)
+            if (ai.isNotEmpty()) aiCallTranscript.add("Neha" to ai)
+        }
         scope.launch {
             if (user.isNotEmpty()) {
                 database.chatMessageDao().insert(
-                    ChatMessageEntity(role = "user", content = user, detectedLanguage = "LIVE")
+                    ChatMessageEntity(
+                        role = "user",
+                        content = if (inCall) "[Call] $user" else user,
+                        detectedLanguage = if (inCall) "AI_CALL" else "LIVE",
+                    )
                 )
             }
             if (ai.isNotEmpty()) {
                 database.chatMessageDao().insert(
-                    ChatMessageEntity(role = "assistant", content = ai, detectedLanguage = "LIVE", actionSummary = "Gemini Live")
+                    ChatMessageEntity(
+                        role = "assistant",
+                        content = if (inCall) "[Call] $ai" else ai,
+                        detectedLanguage = if (inCall) "AI_CALL" else "LIVE",
+                        actionSummary = if (inCall) "AI Call Receptionist" else "Gemini Live",
+                    )
                 )
             }
+        }
+    }
+
+    private fun finalizeAiCallSummaryIfNeeded() {
+        // Flush any in-flight partial streaming text before snapshotting
+        val pendingUser = NehaAssistantState.state.value.liveUserTranscript.trim()
+        val pendingAi = NehaAssistantState.state.value.liveAssistantTranscript.trim()
+        if (pendingUser.isNotEmpty()) aiCallTranscript.add("Caller" to pendingUser)
+        if (pendingAi.isNotEmpty()) aiCallTranscript.add("Neha" to pendingAi)
+        NehaAssistantState.clearStreamingTranscripts()
+
+        val lines = synchronized(aiCallTranscript) {
+            val copy = aiCallTranscript.toList()
+            aiCallTranscript.clear()
+            copy
+        }
+        val started = aiCallStartedAtMs
+        aiCallStartedAtMs = 0L
+        val callerName = aiCallCallerName
+        val callerNumber = aiCallCallerNumber
+        aiCallCallerName = ""
+        aiCallCallerNumber = ""
+        restoreMediaVolumeAfterAiCall()
+
+        val callerLabel = callerName.ifBlank { callerNumber.ifBlank { "Unknown Caller" } }
+        val durationSec = if (started > 0L) ((System.currentTimeMillis() - started) / 1000L).coerceAtLeast(1L) else 0L
+        val nowMs = System.currentTimeMillis()
+
+        scope.launch {
+            val summaryText = runCatching {
+                val apiKey = SecureKeyStore(this@NehaVoiceService).getApiKey()
+                if (apiKey.isNotBlank() && lines.isNotEmpty()) {
+                    val model = currentPrefs.customRestModel.ifBlank { currentPrefs.aiModelTier.modelId }
+                    val generated = GeminiRestClient.generateText(
+                        apiKey = apiKey,
+                        model = model,
+                        userText = AiCallReceptionistHelper.buildSummaryPrompt(
+                            callerLabel = callerLabel,
+                            callerNumber = callerNumber,
+                            durationSeconds = durationSec,
+                            transcriptLines = lines,
+                        ),
+                        maxOutputTokens = 320,
+                    ).trim()
+                    if (generated.isNotBlank()) {
+                        val timeStr = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date(nowMs))
+                        "📞 AI Call Summary ($callerLabel • $timeStr • ${durationSec}s)\n$generated"
+                    } else {
+                        null
+                    }
+                } else {
+                    null
+                }
+            }.getOrNull() ?: AiCallReceptionistHelper.computeCallSummaryFallback(
+                callerLabel = callerLabel,
+                callerNumber = callerNumber,
+                durationSeconds = durationSec,
+                timestampMs = nowMs,
+                transcriptLines = lines,
+            )
+
+            runCatching {
+                database.chatMessageDao().insert(
+                    ChatMessageEntity(
+                        role = "assistant",
+                        content = summaryText,
+                        detectedLanguage = "AI_CALL",
+                        actionSummary = "AI Call Summary ($callerLabel)",
+                        verificationStatus = ActionVerificationStatus.COMPLETED.name,
+                    )
+                )
+            }
+            runCatching {
+                reminderManager.saveNote("Call Summary: $callerLabel", summaryText)
+            }
+            ActivityLauncherHelper.postTapToOpenNotification(
+                context = this@NehaVoiceService,
+                intent = Intent(this@NehaVoiceService, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                title = "Call summary saved: $callerLabel",
+                text = "Tap to read what the caller said in Chat / Notes.",
+            )
+            NehaAssistantState.log("CallSync", "Saved AI call summary for $callerLabel (${lines.size} turns, ${durationSec}s)")
         }
     }
 
@@ -788,6 +1206,13 @@ class NehaVoiceService : Service() {
             is Boolean -> v
             is String -> v.equals("true", ignoreCase = true)
             else -> default
+        }
+
+        // Security guard: during an auto-answered incoming call, prevent callers from
+        // manipulating phone settings, reading notifications/screen, placing calls, or wiping memory.
+        if (aiCallMode && aiCallIsAutoAnswered && name !in setOf("end_call", "end_conversation", "save_note")) {
+            NehaAssistantState.log("Safety", "Blocked tool '$name' during auto-answered incoming call")
+            return jsonResult("error", "This tool is disabled during an incoming AI call for security.")
         }
 
         return try {
@@ -908,9 +1333,18 @@ class NehaVoiceService : Service() {
                 }
 
                 "end_call" -> {
-                    val res = CallController.rejectOrEndCall(this, preferReject = false)
-                    saveTaskLog("End Call", "END_CALL", res.status.name, res.message)
-                    jsonResult(res.status.name, res.message)
+                    if (aiCallMode) {
+                        scope.launch {
+                            delay(2500L) // Let Neha's closing line finish over speakerphone before hanging up
+                            val res = CallController.rejectOrEndCall(this@NehaVoiceService, preferReject = false)
+                            saveTaskLog("End Call", "END_CALL", res.status.name, res.message)
+                        }
+                        jsonResult("ok", "Ending call politely after your goodbye.")
+                    } else {
+                        val res = CallController.rejectOrEndCall(this, preferReject = false)
+                        saveTaskLog("End Call", "END_CALL", res.status.name, res.message)
+                        jsonResult(res.status.name, res.message)
+                    }
                 }
 
                 "set_call_speaker" -> {
@@ -1160,17 +1594,26 @@ class NehaVoiceService : Service() {
     }
 
     private suspend fun stopLiveSessionResources() {
+        val wasAiCall = aiCallMode
         liveActive = false
         aiCallMode = false
+        aiCallIsAutoAnswered = false
         idleWatchJob?.cancel()
         idleWatchJob = null
-        preRollCaptureJob?.cancel()
+        aiCallMaxDurationJob?.cancel()
+        aiCallMaxDurationJob = null
+        val prevPreRoll = preRollCaptureJob
         preRollCaptureJob = null
-        liveMicJob?.cancel()
+        val prevLiveMic = liveMicJob
         liveMicJob = null
+        cancelAndJoinIfOther(prevPreRoll)
+        cancelAndJoinIfOther(prevLiveMic)
         safetyGate.cancel()
         liveManager.disconnect()
         audioEngine.releaseAll(restoreAudioMode = CallController.callState.value.phase == NehaCallPhase.IDLE)
+        if (wasAiCall) {
+            restoreMediaVolumeAfterAiCall()
+        }
         commitBothTranscripts()
         NehaAssistantState.setServiceFlags(liveConnected = false, muted = false, aiCallActive = false)
         NehaAssistantState.setAudioLevel(0f)
@@ -1192,6 +1635,10 @@ class NehaVoiceService : Service() {
     }
 
     private fun stopEverythingAndExit(isEmergency: Boolean) {
+        cancelAutoAnswerCountdown()
+        aiCallMaxDurationJob?.cancel()
+        aiCallMaxDurationJob = null
+        restoreMediaVolumeAfterAiCall()
         standbyEnabled = false
         pausedByUser = false
         pausedForCall = false
@@ -1206,6 +1653,7 @@ class NehaVoiceService : Service() {
         safetyGate.cancel()
         liveActive = false
         aiCallMode = false
+        aiCallIsAutoAnswered = false
         scope.launch {
             runCatching { liveManager.disconnect() }
         }
@@ -1246,7 +1694,20 @@ class NehaVoiceService : Service() {
         }
     }
 
-    private fun buildLiveSystemPrompt(wakePhrase: String?, forAiCall: Boolean): String {
+    private fun buildLiveSystemPrompt(
+        wakePhrase: String?,
+        forAiCall: Boolean,
+        isAutoAnsweredCall: Boolean = false,
+    ): String {
+        if (forAiCall) {
+            val callerLabel = aiCallCallerName.ifBlank { aiCallCallerNumber.ifBlank { "Unknown Caller" } }
+            return AiCallReceptionistHelper.buildAiCallSystemPrompt(
+                ownerName = currentPrefs.aiCallOwnerName,
+                customNote = currentPrefs.aiCallPersonaNote,
+                callerLabel = callerLabel,
+                isAutoAnswered = isAutoAnsweredCall,
+            )
+        }
         val base = """
             You are NEHA, the user's personal hands-free Android 15 AI assistant running on Vivo T2x 5G.
             There is only ONE assistant named NEHA. Both "Hey Neha" and "Neha" activate you.
@@ -1258,11 +1719,7 @@ class NehaVoiceService : Service() {
             - Call confirm_pending_action ONLY after the user explicitly confirms ("yes", "haan", "go ahead", "kar do").
             - When the user says stop/bye/sleep/"go to standby", give a brief farewell and call end_conversation.
         """.trimIndent()
-        return when {
-            forAiCall -> "$base\nMODE: Experimental AI Call Conversation on speakerphone. Keep replies extremely short and never loop on echo."
-            wakePhrase != null -> "$base\nActivated by wake phrase: \"$wakePhrase\"."
-            else -> base
-        }
+        return if (wakePhrase != null) "$base\nActivated by wake phrase: \"$wakePhrase\"." else base
     }
 
     private fun jsonResult(status: String, message: String): JSONObject = JSONObject()
@@ -1305,20 +1762,20 @@ class NehaVoiceService : Service() {
         }
     }
 
-    private fun updateNotification(text: String? = null) {
+    private fun updateNotification(text: String? = null, includeCancelAutoAnswer: Boolean = false) {
         val label = text ?: NehaAssistantState.state.value.statusDetail
-        if (label == lastNotificationText && pausedByUser == lastNotificationPaused) {
+        if (!includeCancelAutoAnswer && label == lastNotificationText && pausedByUser == lastNotificationPaused) {
             return
         }
         lastNotificationText = label
         lastNotificationPaused = pausedByUser
         runCatching {
             val nm = getSystemService(NotificationManager::class.java)
-            nm?.notify(NOTIF_ID, buildNotification(label))
+            nm?.notify(NOTIF_ID, buildNotification(label, includeCancelAutoAnswer))
         }
     }
 
-    private fun buildNotification(text: String): Notification {
+    private fun buildNotification(text: String, includeCancelAutoAnswer: Boolean = false): Notification {
         val openApp = PendingIntent.getActivity(
             this, 0,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -1327,7 +1784,7 @@ class NehaVoiceService : Service() {
         val pauseOrResume = servicePendingIntent(1, if (pausedByUser) ACTION_RESUME else ACTION_PAUSE)
         val stop = servicePendingIntent(2, ACTION_EMERGENCY_STOP)
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_nova_notification)
             .setContentTitle("Neha")
             .setContentText(text)
@@ -1338,7 +1795,11 @@ class NehaVoiceService : Service() {
             .addAction(0, "Stop", stop)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .build()
+
+        if (includeCancelAutoAnswer) {
+            builder.addAction(0, "Cancel Answer", servicePendingIntent(3, ACTION_CANCEL_AUTO_ANSWER))
+        }
+        return builder.build()
     }
 
     private fun servicePendingIntent(reqCode: Int, action: String): PendingIntent {
@@ -1369,6 +1830,10 @@ class NehaVoiceService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        unregisterTelephonyFallback()
+        cancelAutoAnswerCountdown()
+        aiCallMaxDurationJob?.cancel()
+        restoreMediaVolumeAfterAiCall()
         callObserverJob?.cancel()
         wakeJob?.cancel()
         preRollCaptureJob?.cancel()
@@ -1391,6 +1856,7 @@ class NehaVoiceService : Service() {
         const val ACTION_END_CALL_SESSION = "com.example.neha.END_CALL_SESSION"
         const val ACTION_START_AI_CALL = "com.example.neha.START_AI_CALL"
         const val ACTION_STOP_AI_CALL = "com.example.neha.STOP_AI_CALL"
+        const val ACTION_CANCEL_AUTO_ANSWER = "com.example.neha.CANCEL_AUTO_ANSWER"
         const val ACTION_TOGGLE_MUTE = "com.example.neha.TOGGLE_MUTE"
         const val ACTION_SEND_TEXT = "com.example.neha.SEND_TEXT"
         const val ACTION_CONFIRM_PENDING = "com.example.neha.CONFIRM_PENDING"

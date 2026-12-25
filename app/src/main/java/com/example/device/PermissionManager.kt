@@ -36,6 +36,7 @@ data class PermissionSnapshot(
     val notificationListenerEnabled: Boolean = false,
     val dndAccessGranted: Boolean = false,
     val ignoringBatteryOptimizations: Boolean = false,
+    val overlayGranted: Boolean = false,
     val foregroundServiceRunning: Boolean = false,
     val internetConnected: Boolean = false,
     val geminiApiKeyConfigured: Boolean = false,
@@ -70,6 +71,7 @@ class PermissionManager(private val context: Context) {
 
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val ignoringBattery = pm?.isIgnoringBatteryOptimizations(context.packageName) ?: false
+        val overlayOk = canDrawOverlays()
 
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val online = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
@@ -94,6 +96,7 @@ class PermissionManager(private val context: Context) {
             notificationListenerEnabled = isNotificationListenerEnabled(),
             dndAccessGranted = dnd,
             ignoringBatteryOptimizations = ignoringBattery,
+            overlayGranted = overlayOk,
             foregroundServiceRunning = NehaAssistantState.state.value.isServiceRunning,
             internetConnected = online,
             geminiApiKeyConfigured = hasApiKey,
@@ -203,6 +206,27 @@ class PermissionManager(private val context: Context) {
 
     fun openAccessibilitySettings(): Boolean =
         startSettingsIntent(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+
+    fun canDrawOverlays(): Boolean = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Settings.canDrawOverlays(context)
+        } else {
+            true
+        }
+    }.getOrDefault(false)
+
+    fun openOverlaySettings(): Boolean = startSettingsIntent(
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.fromParts("package", context.packageName, null),
+            )
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+            }
+        }
+    )
 
     @SuppressLint("BatteryLife")
     fun openBatterySettings(): Boolean =

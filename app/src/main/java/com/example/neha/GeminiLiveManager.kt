@@ -200,7 +200,10 @@ class GeminiLiveManager(
 
                 is LiveServerEvent.InteractionStatus -> onInteractionStatus(event.status)
 
-                is LiveServerEvent.Error -> onError(event.message)
+                is LiveServerEvent.Error -> {
+                    NehaAssistantState.log("GeminiLive", "Server error: ${event.message}")
+                    onError(event.message)
+                }
             }
         }
     }

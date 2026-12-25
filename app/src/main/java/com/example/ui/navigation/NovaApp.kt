@@ -112,6 +112,7 @@ fun NovaApp(viewModel: NovaViewModel) {
     val screenAnalysisResult by viewModel.screenAnalysisResult.collectAsStateWithLifecycle()
     val activeContextApp by viewModel.activeContextApp.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
+    val openVoiceRequestSeq by viewModel.openVoiceRequestSeq.collectAsStateWithLifecycle()
 
     LaunchedEffect(toastMessage) {
         if (!toastMessage.isNullOrBlank()) {
@@ -122,6 +123,26 @@ fun NovaApp(viewModel: NovaViewModel) {
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+
+    LaunchedEffect(openVoiceRequestSeq, preferencesLoaded, currentRoute) {
+        if (
+            openVoiceRequestSeq > 0 &&
+            preferencesLoaded &&
+            currentRoute != null &&
+            currentRoute != NovaRoutes.SPLASH &&
+            currentRoute != NovaRoutes.ONBOARDING &&
+            currentRoute != NovaRoutes.PERMISSIONS
+        ) {
+            viewModel.consumeOpenVoiceRequest()
+            navController.navigate(NovaRoutes.VOICE) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    }
 
     val primaryNavItems = listOf(
         NavDestinationItem(NovaRoutes.DASHBOARD, "Home", Icons.Default.Dashboard, Icons.Outlined.Dashboard),
@@ -403,6 +424,13 @@ fun NovaApp(viewModel: NovaViewModel) {
                             onWakeSensitivityChange = viewModel::setWakeSensitivity,
                             onAutoSleepChange = viewModel::setAutoSleepSeconds,
                             onToggleSpeakGreeting = viewModel::setSpeakWakeGreeting,
+                            onToggleOpenAppOnWake = viewModel::setOpenAppOnBackgroundWake,
+                            onToggleAutoAnswerAiCall = viewModel::setAutoAnswerAiCallEnabled,
+                            onAutoAnswerDelayChange = viewModel::setAutoAnswerDelaySeconds,
+                            onAutoAnswerScopeChange = viewModel::setAutoAnswerCallerScope,
+                            onAiCallOwnerNameChange = viewModel::setAiCallOwnerName,
+                            onAiCallPersonaNoteChange = viewModel::setAiCallPersonaNote,
+                            onOpenOverlaySettings = { viewModel.permissionManager.openOverlaySettings() },
                             onSpeechRateChange = viewModel::setSpeechRate,
                             onSelectVoice = viewModel::setPreferredVoice,
                             onToggleContinuous = viewModel::toggleContinuousConversation,

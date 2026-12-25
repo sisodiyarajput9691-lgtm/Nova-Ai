@@ -9,6 +9,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import android.util.Log
 
 /**
  * Isolated `:kws` process hosting Sherpa-ONNX native wake-word inference.
@@ -26,6 +27,7 @@ class WakeWordProcessService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        Log.i("Neha/KwsService", "onCreate pid=${android.os.Process.myPid()}")
         workerThread = HandlerThread("NehaKwsWorker").apply { start() }
         workerHandler = object : Handler(workerThread.looper) {
             override fun handleMessage(msg: Message) {
@@ -109,14 +111,15 @@ class WakeWordProcessService : Service() {
             } else {
                 null
             }
-            val bundle = Bundle().apply {
-                putInt(KEY_REQUEST_ID, requestId)
-                if (hit != null) {
-                    putString(KEY_RAW_TAG, hit.rawTag)
-                    putString(KEY_DISPLAY_PHRASE, hit.displayPhrase)
-                }
+        val bundle = Bundle().apply {
+            putInt(KEY_REQUEST_ID, requestId)
+            if (hit != null) {
+                putString(KEY_RAW_TAG, hit.rawTag)
+                putString(KEY_DISPLAY_PHRASE, hit.displayPhrase)
+                Log.i("Neha/KwsService", "Sending wake hit req=$requestId tag=${hit.rawTag}")
             }
-            sendReply(replyTo, MSG_FRAME_RESULT, bundle)
+        }
+        sendReply(replyTo, MSG_FRAME_RESULT, bundle)
         } catch (t: Throwable) {
             NehaCrashLogger.recordNonFatal(applicationContext, "KwsProcess", "processPcm failed", t)
             sendReply(
@@ -146,10 +149,13 @@ class WakeWordProcessService : Service() {
         runCatching {
             val reply = Message.obtain(null, what).apply { this.data = data }
             replyTo.send(reply)
+        }.onFailure {
+            Log.w("Neha/KwsService", "sendReply failed (what=$what): ${it.message}")
         }
     }
 
     override fun onDestroy() {
+        Log.i("Neha/KwsService", "onDestroy pid=${android.os.Process.myPid()}")
         if (::incomingHandler.isInitialized) {
             incomingHandler.removeCallbacksAndMessages(null)
         }

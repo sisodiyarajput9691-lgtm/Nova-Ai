@@ -56,9 +56,14 @@ class MainActivity : ComponentActivity() {
                 NehaVoiceService.sendAction(this, NehaVoiceService.ACTION_START_STANDBY)
             }
         }
+        if (intent?.getBooleanExtra(EXTRA_OPEN_VOICE, false) == true) {
+            intent.removeExtra(EXTRA_OPEN_VOICE)
+            novaViewModel.requestOpenVoiceScreen()
+        }
     }
 
     companion object {
         const val EXTRA_START_STANDBY = "extra_start_neha_standby"
+        const val EXTRA_OPEN_VOICE = "extra_open_neha_voice"
     }
 }

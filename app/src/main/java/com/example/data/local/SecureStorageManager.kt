@@ -35,6 +35,13 @@ data class NovaPreferences(
     val wakeBoostScore: Float = 2.50f,
     val autoSleepSeconds: Int = 45,
     val speakWakeGreeting: Boolean = true,
+    val openAppOnBackgroundWake: Boolean = true,
+    // Opt-in Unanswered Auto AI Call Receptionist (OFF by default)
+    val autoAnswerAiCallEnabled: Boolean = false,
+    val autoAnswerDelaySeconds: Int = 20,
+    val autoAnswerCallerScope: String = "all",
+    val aiCallOwnerName: String = "",
+    val aiCallPersonaNote: String = "",
 )
 
 class SecureStorageManager(private val context: Context) {
@@ -58,6 +65,12 @@ class SecureStorageManager(private val context: Context) {
         val WAKE_BOOST_SCORE = floatPreferencesKey("neha_wake_boost")
         val AUTO_SLEEP_SECONDS = intPreferencesKey("neha_auto_sleep_sec")
         val SPEAK_WAKE_GREETING = booleanPreferencesKey("neha_speak_greeting")
+        val OPEN_APP_ON_BG_WAKE = booleanPreferencesKey("neha_open_app_bg_wake")
+        val AUTO_ANSWER_AI_CALL = booleanPreferencesKey("neha_auto_answer_ai_call")
+        val AUTO_ANSWER_DELAY_SEC = intPreferencesKey("neha_auto_answer_delay_sec")
+        val AUTO_ANSWER_CALLER_SCOPE = stringPreferencesKey("neha_auto_answer_scope")
+        val AI_CALL_OWNER_NAME = stringPreferencesKey("neha_ai_call_owner_name")
+        val AI_CALL_PERSONA_NOTE = stringPreferencesKey("neha_ai_call_persona_note")
     }
 
     val preferencesFlow: Flow<NovaPreferences> = context.novaDataStore.data.map { prefs ->
@@ -83,6 +96,12 @@ class SecureStorageManager(private val context: Context) {
             wakeBoostScore = (prefs[Keys.WAKE_BOOST_SCORE] ?: 2.50f).coerceIn(1.0f, 2.8f),
             autoSleepSeconds = prefs[Keys.AUTO_SLEEP_SECONDS] ?: 45,
             speakWakeGreeting = prefs[Keys.SPEAK_WAKE_GREETING] ?: true,
+            openAppOnBackgroundWake = prefs[Keys.OPEN_APP_ON_BG_WAKE] ?: true,
+            autoAnswerAiCallEnabled = prefs[Keys.AUTO_ANSWER_AI_CALL] ?: false,
+            autoAnswerDelaySeconds = (prefs[Keys.AUTO_ANSWER_DELAY_SEC] ?: 20).coerceIn(5, 35),
+            autoAnswerCallerScope = prefs[Keys.AUTO_ANSWER_CALLER_SCOPE] ?: "all",
+            aiCallOwnerName = prefs[Keys.AI_CALL_OWNER_NAME] ?: "",
+            aiCallPersonaNote = prefs[Keys.AI_CALL_PERSONA_NOTE] ?: "",
         )
     }
 
@@ -148,5 +167,29 @@ class SecureStorageManager(private val context: Context) {
 
     suspend fun setSpeakWakeGreeting(enabled: Boolean) {
         context.novaDataStore.edit { it[Keys.SPEAK_WAKE_GREETING] = enabled }
+    }
+
+    suspend fun setOpenAppOnBackgroundWake(enabled: Boolean) {
+        context.novaDataStore.edit { it[Keys.OPEN_APP_ON_BG_WAKE] = enabled }
+    }
+
+    suspend fun setAutoAnswerAiCallEnabled(enabled: Boolean) {
+        context.novaDataStore.edit { it[Keys.AUTO_ANSWER_AI_CALL] = enabled }
+    }
+
+    suspend fun setAutoAnswerDelaySeconds(seconds: Int) {
+        context.novaDataStore.edit { it[Keys.AUTO_ANSWER_DELAY_SEC] = seconds.coerceIn(5, 35) }
+    }
+
+    suspend fun setAutoAnswerCallerScope(scope: String) {
+        context.novaDataStore.edit { it[Keys.AUTO_ANSWER_CALLER_SCOPE] = scope }
+    }
+
+    suspend fun setAiCallOwnerName(name: String) {
+        context.novaDataStore.edit { it[Keys.AI_CALL_OWNER_NAME] = name.trim().take(48) }
+    }
+
+    suspend fun setAiCallPersonaNote(note: String) {
+        context.novaDataStore.edit { it[Keys.AI_CALL_PERSONA_NOTE] = note.trim().take(300) }
     }
 }

@@ -187,6 +187,17 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
+    private val _openVoiceRequestSeq = MutableStateFlow(0)
+    val openVoiceRequestSeq: StateFlow<Int> = _openVoiceRequestSeq.asStateFlow()
+
+    fun requestOpenVoiceScreen() {
+        _openVoiceRequestSeq.value = _openVoiceRequestSeq.value + 1
+    }
+
+    fun consumeOpenVoiceRequest() {
+        _openVoiceRequestSeq.value = 0
+    }
+
     private var activeCommandJob: Job? = null
 
     init {
@@ -970,6 +981,30 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setSpeakWakeGreeting(enabled: Boolean) {
         viewModelScope.launch { storageManager.setSpeakWakeGreeting(enabled) }
+    }
+
+    fun setOpenAppOnBackgroundWake(enabled: Boolean) {
+        viewModelScope.launch { storageManager.setOpenAppOnBackgroundWake(enabled) }
+    }
+
+    fun setAutoAnswerAiCallEnabled(enabled: Boolean) {
+        viewModelScope.launch { storageManager.setAutoAnswerAiCallEnabled(enabled) }
+    }
+
+    fun setAutoAnswerDelaySeconds(seconds: Int) {
+        viewModelScope.launch { storageManager.setAutoAnswerDelaySeconds(seconds) }
+    }
+
+    fun setAutoAnswerCallerScope(scope: String) {
+        viewModelScope.launch { storageManager.setAutoAnswerCallerScope(scope) }
+    }
+
+    fun setAiCallOwnerName(name: String) {
+        viewModelScope.launch { storageManager.setAiCallOwnerName(name) }
+    }
+
+    fun setAiCallPersonaNote(note: String) {
+        viewModelScope.launch { storageManager.setAiCallPersonaNote(note) }
     }
 
     override fun onCleared() {

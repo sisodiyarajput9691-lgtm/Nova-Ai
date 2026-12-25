@@ -1,5 +1,6 @@
 package com.example.neha
 
+import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -65,6 +66,7 @@ object NehaAssistantState {
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
 
     fun updatePhase(phase: NehaServicePhase, detail: String = phase.label) {
+        val prev = _state.value.phase
         _state.update {
             it.copy(
                 phase = phase,
@@ -75,6 +77,9 @@ object NehaAssistantState {
                     null
                 },
             )
+        }
+        if (prev != phase) {
+            runCatching { Log.i("Neha/Phase", "${prev.name} -> ${phase.name}: $detail") }
         }
     }
 
@@ -163,5 +168,6 @@ object NehaAssistantState {
             message = message,
         )
         _state.update { it.copy(logs = (it.logs + entry).takeLast(180)) }
+        runCatching { Log.i("Neha/$tag", message) }
     }
 }

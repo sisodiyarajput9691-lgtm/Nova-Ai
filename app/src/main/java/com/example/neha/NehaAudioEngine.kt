@@ -26,6 +26,8 @@ class NehaAudioEngine(context: Context) {
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
+    private val micLock = Any()
+
     @Volatile
     private var audioRecord: AudioRecord? = null
     private var echoCanceler: AcousticEchoCanceler? = null
@@ -34,6 +36,12 @@ class NehaAudioEngine(context: Context) {
     @Volatile
     private var audioTrack: AudioTrack? = null
     private val playbackLock = Any()
+
+    @Volatile
+    private var modelTurnInProgress: Boolean = false
+
+    @Volatile
+    private var playbackDrainUntilMs: Long = 0L
 
     private var savedMode: Int = AudioManager.MODE_NORMAL
     private var savedSpeakerphone: Boolean = false
@@ -46,9 +54,12 @@ class NehaAudioEngine(context: Context) {
     private val preRollChunks = ArrayDeque<ByteArray>()
     private var preRollBytes = 0
 
-    @Volatile
-    var isModelAudioPlaying: Boolean = false
-        private set
+    val isModelAudioPlaying: Boolean
+        get() = AiCallReceptionistHelper.isPlaybackDraining(
+            modelTurnInProgress = modelTurnInProgress,
+            nowMs = System.currentTimeMillis(),
+            drainUntilMs = playbackDrainUntilMs,
+        )
 
     fun pushPreRoll(pcmBytes: ByteArray) {
         synchronized(preRollLock) {
@@ -80,82 +91,101 @@ class NehaAudioEngine(context: Context) {
 
     @SuppressLint("MissingPermission")
     fun startMicrophone(forLiveOrCallConversation: Boolean, isCellularCallActive: Boolean = false): AudioRecord? {
-        stopMicrophone()
+        synchronized(micLock) {
+            stopMicrophoneLocked()
 
-        val source = if (forLiveOrCallConversation) {
-            if (!isCellularCallActive) {
-                configureCommunicationAudio(true)
-            }
-            requestAudioFocus()
-            MediaRecorder.AudioSource.VOICE_COMMUNICATION
-        } else {
-            if (!isCellularCallActive) {
-                configureCommunicationAudio(false)
-            }
-            MediaRecorder.AudioSource.MIC
-        }
-
-        val minBuf = AudioRecord.getMinBufferSize(
-            INPUT_SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-        ).coerceAtLeast(INPUT_SAMPLE_RATE / 5 * 2)
-
-        val candidateSources = if (forLiveOrCallConversation) {
-            listOf(source, MediaRecorder.AudioSource.MIC)
-        } else {
-            listOf(source, MediaRecorder.AudioSource.VOICE_RECOGNITION)
-        }
-
-        var initialized: AudioRecord? = null
-        for (src in candidateSources.distinct()) {
-            val attempt = runCatching {
-                AudioRecord(
-                    src,
-                    INPUT_SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    minBuf * 2,
-                )
-            }.getOrNull()
-            if (attempt != null && attempt.state == AudioRecord.STATE_INITIALIZED) {
-                initialized = attempt
-                break
+            val source = if (forLiveOrCallConversation) {
+                if (!isCellularCallActive) {
+                    configureCommunicationAudio(true)
+                }
+                requestAudioFocus()
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION
             } else {
-                runCatching { attempt?.release() }
+                if (!isCellularCallActive) {
+                    configureCommunicationAudio(false)
+                }
+                MediaRecorder.AudioSource.MIC
             }
-        }
 
-        val recorder = initialized ?: run {
-            NehaAssistantState.log("Audio", "AudioRecord failed to initialize (sources=$candidateSources)")
-            NehaAssistantState.setServiceFlags(micActive = false)
-            return null
-        }
+            val minBuf = AudioRecord.getMinBufferSize(
+                INPUT_SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+            ).coerceAtLeast(INPUT_SAMPLE_RATE / 5 * 2)
 
-        if (forLiveOrCallConversation) {
-            val sessionId = recorder.audioSessionId
-            if (AcousticEchoCanceler.isAvailable()) {
-                echoCanceler = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
+            val candidateSources = if (forLiveOrCallConversation) {
+                listOf(source, MediaRecorder.AudioSource.MIC)
+            } else {
+                listOf(source, MediaRecorder.AudioSource.VOICE_RECOGNITION)
             }
-            if (NoiseSuppressor.isAvailable()) {
-                noiseSuppressor = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
-            }
-        }
 
-        return try {
-            recorder.startRecording()
-            audioRecord = recorder
-            NehaAssistantState.setServiceFlags(micActive = true)
-            recorder
-        } catch (e: Exception) {
-            recorder.release()
-            NehaAssistantState.log("Audio", "startRecording failed: ${e.message}")
-            NehaAssistantState.setServiceFlags(micActive = false)
-            null
+            var initialized: AudioRecord? = null
+            var chosenSource = source
+            for (src in candidateSources.distinct()) {
+                val attempt = runCatching {
+                    AudioRecord(
+                        src,
+                        INPUT_SAMPLE_RATE,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        minBuf * 2,
+                    )
+                }.getOrNull()
+                if (attempt != null && attempt.state == AudioRecord.STATE_INITIALIZED) {
+                    initialized = attempt
+                    chosenSource = src
+                    break
+                } else {
+                    runCatching { attempt?.release() }
+                }
+            }
+
+            val recorder = initialized ?: run {
+                NehaAssistantState.log("Audio", "AudioRecord failed to initialize (sources=$candidateSources)")
+                NehaAssistantState.setServiceFlags(micActive = false)
+                return null
+            }
+
+            if (forLiveOrCallConversation) {
+                val sessionId = recorder.audioSessionId
+                if (AcousticEchoCanceler.isAvailable()) {
+                    echoCanceler = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
+                }
+                if (NoiseSuppressor.isAvailable()) {
+                    noiseSuppressor = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+                }
+            }
+
+            return try {
+                recorder.startRecording()
+                audioRecord = recorder
+                val recOk = recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING
+                NehaAssistantState.log(
+                    "Audio",
+                    "AudioRecord started (src=$chosenSource, session=${recorder.audioSessionId}, live=$forLiveOrCallConversation, call=$isCellularCallActive, recording=$recOk)",
+                )
+                NehaAssistantState.setServiceFlags(micActive = recOk)
+                recorder
+            } catch (e: Exception) {
+                runCatching { echoCanceler?.release() }
+                echoCanceler = null
+                runCatching { noiseSuppressor?.release() }
+                noiseSuppressor = null
+                recorder.release()
+                NehaAssistantState.log("Audio", "startRecording failed: ${e.message}")
+                NehaAssistantState.setServiceFlags(micActive = false)
+                null
+            }
         }
     }
 
     fun stopMicrophone() {
+        synchronized(micLock) {
+            stopMicrophoneLocked()
+        }
+    }
+
+    private fun stopMicrophoneLocked() {
         runCatching { echoCanceler?.release() }
         echoCanceler = null
         runCatching { noiseSuppressor?.release() }
@@ -164,12 +194,14 @@ class NehaAudioEngine(context: Context) {
         val recorder = audioRecord
         audioRecord = null
         if (recorder != null) {
+            val session = runCatching { recorder.audioSessionId }.getOrDefault(-1)
             runCatching {
                 if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                     recorder.stop()
                 }
             }
             runCatching { recorder.release() }
+            NehaAssistantState.log("Audio", "AudioRecord released (session=$session)")
         }
         NehaAssistantState.setServiceFlags(micActive = false)
     }
@@ -218,7 +250,13 @@ class NehaAudioEngine(context: Context) {
             if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
                 track.play()
             }
-            isModelAudioPlaying = true
+            modelTurnInProgress = true
+            playbackDrainUntilMs = AiCallReceptionistHelper.computePlaybackDrainUntilMs(
+                nowMs = System.currentTimeMillis(),
+                previousDrainUntilMs = playbackDrainUntilMs,
+                pcmByteCount = pcm24k.size,
+                sampleRate = OUTPUT_SAMPLE_RATE,
+            )
             track.write(pcm24k, 0, pcm24k.size)
         }
     }
@@ -226,7 +264,8 @@ class NehaAudioEngine(context: Context) {
     fun clearPlayback() {
         synchronized(playbackLock) {
             val track = audioTrack ?: return
-            isModelAudioPlaying = false
+            modelTurnInProgress = false
+            playbackDrainUntilMs = 0L
             runCatching {
                 track.pause()
                 track.flush()
@@ -235,8 +274,13 @@ class NehaAudioEngine(context: Context) {
         }
     }
 
+    fun markModelTurnComplete() {
+        modelTurnInProgress = false
+    }
+
     fun markPlaybackIdle() {
-        isModelAudioPlaying = false
+        modelTurnInProgress = false
+        playbackDrainUntilMs = 0L
     }
 
     fun stopPlayback(restoreAudioMode: Boolean = true) {
@@ -250,7 +294,8 @@ class NehaAudioEngine(context: Context) {
     }
 
     private fun stopPlaybackLocked() {
-        isModelAudioPlaying = false
+        modelTurnInProgress = false
+        playbackDrainUntilMs = 0L
         val track = audioTrack
         audioTrack = null
         if (track != null) {

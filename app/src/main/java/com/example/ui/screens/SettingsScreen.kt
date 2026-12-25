@@ -102,6 +102,13 @@ fun SettingsScreen(
     onWakeSensitivityChange: (Float, Float, Float) -> Unit = { _, _, _ -> },
     onAutoSleepChange: (Int) -> Unit = {},
     onToggleSpeakGreeting: (Boolean) -> Unit = {},
+    onToggleOpenAppOnWake: (Boolean) -> Unit = {},
+    onToggleAutoAnswerAiCall: (Boolean) -> Unit = {},
+    onAutoAnswerDelayChange: (Int) -> Unit = {},
+    onAutoAnswerScopeChange: (String) -> Unit = {},
+    onAiCallOwnerNameChange: (String) -> Unit = {},
+    onAiCallPersonaNoteChange: (String) -> Unit = {},
+    onOpenOverlaySettings: () -> Unit = {},
     onSpeechRateChange: (Float) -> Unit,
     onSelectVoice: (String) -> Unit,
     onToggleContinuous: () -> Unit,
@@ -349,6 +356,27 @@ fun SettingsScreen(
                     Text("Greet briefly after wake phrase", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = preferences.speakWakeGreeting, onCheckedChange = onToggleSpeakGreeting)
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Open Neha screen on outside wake", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            if (permissions.overlayGranted) "Overlay / pop-up allowed" else "Allow overlay/pop-up in Vivo App Info for best results",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (permissions.overlayGranted) PrecisionEmerald else SignalAmber,
+                        )
+                    }
+                    Switch(checked = preferences.openAppOnBackgroundWake, onCheckedChange = onToggleOpenAppOnWake)
+                }
+                if (!permissions.overlayGranted) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    OutlinedButton(onClick = onOpenOverlaySettings, modifier = Modifier.fillMaxWidth()) {
+                        Text("Allow Display Over Other Apps (Background Wake)")
+                    }
+                }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text("Auto-sleep to offline standby", style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -360,6 +388,104 @@ fun SettingsScreen(
                         )
                     }
                 }
+            }
+        }
+
+        // Opt-in Auto AI Call Receptionist (Unanswered Incoming Calls)
+        item {
+            var ownerNameDraft by remember(preferences.aiCallOwnerName) { mutableStateOf(preferences.aiCallOwnerName) }
+            var personaNoteDraft by remember(preferences.aiCallPersonaNote) { mutableStateOf(preferences.aiCallPersonaNote) }
+            var delaySlider by remember(preferences.autoAnswerDelaySeconds) {
+                androidx.compose.runtime.mutableFloatStateOf(preferences.autoAnswerDelaySeconds.toFloat())
+            }
+
+            NovaSurfaceCard(
+                borderColor = if (preferences.autoAnswerAiCallEnabled) NeuralIndigo.copy(alpha = 0.7f) else SignalAmber.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Auto AI Call Receptionist (Beta)", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Picks up unanswered incoming calls after a delay, speaks naturally on speakerphone, and saves a summary to Chat & Notes.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = preferences.autoAnswerAiCallEnabled,
+                        onCheckedChange = onToggleAutoAnswerAiCall,
+                        modifier = Modifier.testTag("auto_answer_ai_call_switch"),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    "Note: Android 15 non-root blocks direct cellular line audio injection, so Neha talks via speakerphone (best in a quiet room). Keep Neha Standby ON with saved Gemini API key + Phone permissions (or Default Dialer).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SignalAmber,
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    "Answer after ringing for: ${delaySlider.toInt()}s (before call cuts off)",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Slider(
+                    value = delaySlider,
+                    onValueChange = { delaySlider = it },
+                    onValueChangeFinished = { onAutoAnswerDelayChange(delaySlider.toInt()) },
+                    valueRange = 5f..35f,
+                    steps = 29,
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+                Text("Which incoming calls?", style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = preferences.autoAnswerCallerScope != "unknown_only",
+                        onClick = { onAutoAnswerScopeChange("all") },
+                        label = { Text("All Calls") },
+                    )
+                    FilterChip(
+                        selected = preferences.autoAnswerCallerScope == "unknown_only",
+                        onClick = { onAutoAnswerScopeChange("unknown_only") },
+                        label = { Text("Unknown Numbers Only") },
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = ownerNameDraft,
+                    onValueChange = { ownerNameDraft = it },
+                    label = { Text("Your name (Neha introduces herself as your AI)") },
+                    placeholder = { Text("e.g. Rahul") },
+                    singleLine = true,
+                    trailingIcon = {
+                        TextButton(onClick = { onAiCallOwnerNameChange(ownerNameDraft.trim()) }) {
+                            Text("Save")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = personaNoteDraft,
+                    onValueChange = { personaNoteDraft = it },
+                    label = { Text("Optional instruction for callers") },
+                    placeholder = { Text("e.g. Driving right now, ask them to leave a message") },
+                    maxLines = 2,
+                    trailingIcon = {
+                        TextButton(onClick = { onAiCallPersonaNoteChange(personaNoteDraft.trim()) }) {
+                            Text("Save")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
 
@@ -544,7 +670,9 @@ fun SettingsScreen(
                     is GeminiConnectionStatus.Failed -> "Error (${geminiStatus.kind.name})"
                 }
                 DiagnosticRow("Direct Gemini API", apiSummary)
-                DiagnosticRow("Default Dialer Role", if (permissions.defaultDialerHeld) "Held (InCallService)" else "Not Default")
+                DiagnosticRow("Default Dialer Role", if (permissions.defaultDialerHeld) "Held (InCallService)" else "Not Default (Fallback listener)")
+                DiagnosticRow("Auto AI Call", if (preferences.autoAnswerAiCallEnabled) "ON (${preferences.autoAnswerDelaySeconds}s, ${preferences.autoAnswerCallerScope})" else "Off")
+                DiagnosticRow("Overlay / Pop-up", if (permissions.overlayGranted) "Allowed" else "Blocked / Default")
                 val a11yStatus = when {
                     permissions.accessibilityEnabled -> "Connected"
                     permissions.accessibilityQuarantined -> "Enabled (Not Bound / Stopped)"

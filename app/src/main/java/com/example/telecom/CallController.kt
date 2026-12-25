@@ -16,6 +16,7 @@ import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.TelecomManager
 import android.telecom.VideoProfile
+import android.telephony.TelephonyManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.R
@@ -40,6 +41,7 @@ data class NehaCallUiState(
     val phase: NehaCallPhase = NehaCallPhase.IDLE,
     val callerName: String = "",
     val callerNumber: String = "",
+    val isKnownContact: Boolean = false,
     val isSpeakerOn: Boolean = false,
     val isMuted: Boolean = false,
     val isHoldSupported: Boolean = false,
@@ -119,6 +121,7 @@ object CallController {
                     phase = NehaCallPhase.IDLE,
                     callerName = "",
                     callerNumber = "",
+                    isKnownContact = false,
                     isHoldSupported = false,
                     isSpeakerOn = false,
                     isMuted = false,
@@ -138,6 +141,66 @@ object CallController {
         }
     }
 
+    /**
+     * Fallback listener path used by [com.example.neha.NehaVoiceService] when Neha is NOT
+     * set as Default Dialer (so [NehaInCallService] is not bound). Never overrides active InCallService state.
+     */
+    fun onTelephonyCallStateChanged(context: Context, state: Int, incomingNumber: String? = null) {
+        if (inCallService != null || currentCall != null) return
+
+        val mapped = when (state) {
+            TelephonyManager.CALL_STATE_RINGING -> NehaCallPhase.RINGING
+            TelephonyManager.CALL_STATE_OFFHOOK -> {
+                val prev = _callState.value.phase
+                if (prev == NehaCallPhase.RINGING || prev == NehaCallPhase.ACTIVE) {
+                    sawActiveForCurrentCall = true
+                    NehaCallPhase.ACTIVE
+                } else {
+                    NehaCallPhase.ACTIVE
+                }
+            }
+            else -> NehaCallPhase.IDLE
+        }
+
+        val cleanNumber = incomingNumber?.trim().orEmpty()
+        val resolvedName = if (cleanNumber.isNotEmpty()) {
+            runCatching { ContactsHelper.lookupDisplayNameByNumber(context, cleanNumber) }.getOrNull().orEmpty()
+        } else {
+            ""
+        }
+
+        _callState.update { prev ->
+            if (mapped == NehaCallPhase.IDLE) {
+                sawActiveForCurrentCall = false
+                prev.copy(
+                    phase = NehaCallPhase.IDLE,
+                    callerName = "",
+                    callerNumber = "",
+                    isKnownContact = false,
+                    isHoldSupported = false,
+                    isSpeakerOn = false,
+                    isMuted = false,
+                    callConnectedAtMs = 0L,
+                )
+            } else {
+                val num = cleanNumber.ifBlank { prev.callerNumber }
+                val name = resolvedName.ifBlank { prev.callerName }
+                prev.copy(
+                    phase = mapped,
+                    callerName = name,
+                    callerNumber = num,
+                    isKnownContact = if (cleanNumber.isNotEmpty()) resolvedName.isNotBlank() else prev.isKnownContact,
+                    callConnectedAtMs = if (mapped == NehaCallPhase.ACTIVE && prev.callConnectedAtMs == 0L) {
+                        System.currentTimeMillis()
+                    } else {
+                        prev.callConnectedAtMs
+                    },
+                )
+            }
+        }
+        NehaAssistantState.log("Telecom", "Telephony fallback state -> ${mapped.name}")
+    }
+
     @Suppress("DEPRECATION")
     private fun currentAndroidCallState(call: Call): Int {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -150,9 +213,9 @@ object CallController {
     private fun syncCallState(call: Call, androidState: Int, ctx: Context? = inCallService) {
         val number = call.details.handle?.schemeSpecificPart.orEmpty()
         val displayFromDetails = call.details.callerDisplayName?.takeIf { it.isNotBlank() }
-        val resolvedName = displayFromDetails
-            ?: ctx?.let { ContactsHelper.lookupDisplayNameByNumber(it, number) }
-            ?: ""
+        val contactMatch = ctx?.let { ContactsHelper.lookupDisplayNameByNumber(it, number) }?.takeIf { it.isNotBlank() }
+        val resolvedName = displayFromDetails ?: contactMatch ?: ""
+        val isKnown = contactMatch != null
         val holdSupported = (call.details.callCapabilities and Call.Details.CAPABILITY_HOLD) != 0
 
         val mapped = when (androidState) {
@@ -172,6 +235,7 @@ object CallController {
                 phase = mapped,
                 callerName = resolvedName.ifBlank { prev.callerName },
                 callerNumber = number.ifBlank { prev.callerNumber },
+                isKnownContact = isKnown || prev.isKnownContact,
                 isHoldSupported = holdSupported,
                 callConnectedAtMs = if (mapped == NehaCallPhase.ACTIVE && prev.callConnectedAtMs == 0L) {
                     System.currentTimeMillis()

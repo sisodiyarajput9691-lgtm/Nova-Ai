@@ -7,6 +7,7 @@ import com.example.ai.NovaActionType
 import com.example.ai.TaskPlanner
 import com.example.data.local.SecureKeyStore
 import com.example.device.VolumeControlManager
+import com.example.neha.AiCallReceptionistHelper
 import com.example.neha.GeminiProtocol
 import com.example.neha.KwsCrashCircuitBreaker
 import com.example.neha.LiveServerEvent
@@ -371,5 +372,49 @@ class NehaCoreUnitTest {
         val torch = TaskPlanner.planOffline("टॉर्च बंद करो", DetectedLanguage.HINDI, null)
         assertEquals(NovaActionType.TOGGLE_FLASHLIGHT, torch.actions.first().type)
         assertEquals("off", torch.actions.first().query)
+    }
+
+    @Test
+    fun `ai call receptionist respects toggle scope delay clamping and playback drain gating`() {
+        assertFalse(AiCallReceptionistHelper.shouldAutoAnswer(false, "all", false))
+        assertTrue(AiCallReceptionistHelper.shouldAutoAnswer(true, "all", true))
+        assertTrue(AiCallReceptionistHelper.shouldAutoAnswer(true, "unknown_only", false))
+        assertFalse(AiCallReceptionistHelper.shouldAutoAnswer(true, "unknown_only", true))
+
+        assertEquals(5, AiCallReceptionistHelper.clampDelaySeconds(1))
+        assertEquals(20, AiCallReceptionistHelper.clampDelaySeconds(20))
+        assertEquals(35, AiCallReceptionistHelper.clampDelaySeconds(90))
+
+        // 48,000 bytes @ 24kHz mono PCM16 = 1000ms + 180ms tail guard = 1180ms
+        val drainUntil = AiCallReceptionistHelper.computePlaybackDrainUntilMs(10_000L, 0L, 48_000, 24_000)
+        assertEquals(11_180L, drainUntil)
+        assertTrue(AiCallReceptionistHelper.isPlaybackDraining(modelTurnInProgress = false, nowMs = 10_500L, drainUntilMs = drainUntil))
+        assertFalse(AiCallReceptionistHelper.isPlaybackDraining(modelTurnInProgress = false, nowMs = 11_200L, drainUntilMs = drainUntil))
+
+        val prompt = AiCallReceptionistHelper.buildAiCallSystemPrompt(
+            ownerName = "Rahul",
+            customNote = "Driving right now",
+            callerLabel = "Amit",
+            isAutoAnswered = true,
+        )
+        assertTrue(prompt.contains("Rahul"))
+        assertTrue(prompt.contains("AI assistant"))
+        assertTrue(prompt.contains("Driving right now"))
+        assertTrue(prompt.contains("Amit"))
+
+        val fallback = AiCallReceptionistHelper.computeCallSummaryFallback(
+            callerLabel = "Amit",
+            callerNumber = "+919999999999",
+            durationSeconds = 34L,
+            timestampMs = 1_766_637_000_000L,
+            transcriptLines = listOf(
+                "Neha" to "Namaste, main Rahul ki AI assistant Neha hoon.",
+                "Caller" to "Bhaiya ko bolna shaam 6 baje call back karein.",
+            ),
+        )
+        assertTrue(fallback.contains("Amit"))
+        assertTrue(fallback.contains("+919999999999"))
+        assertTrue(fallback.contains("34s"))
+        assertTrue(fallback.contains("shaam 6 baje"))
     }
 }
