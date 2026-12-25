@@ -42,6 +42,8 @@ data class NovaPreferences(
     val autoAnswerCallerScope: String = "all",
     val aiCallOwnerName: String = "",
     val aiCallPersonaNote: String = "",
+    val aiCallAudioUsage: String = "alarm",
+    val aiCallVoiceGain: Float = 1.6f,
 )
 
 class SecureStorageManager(private val context: Context) {
@@ -71,6 +73,8 @@ class SecureStorageManager(private val context: Context) {
         val AUTO_ANSWER_CALLER_SCOPE = stringPreferencesKey("neha_auto_answer_scope")
         val AI_CALL_OWNER_NAME = stringPreferencesKey("neha_ai_call_owner_name")
         val AI_CALL_PERSONA_NOTE = stringPreferencesKey("neha_ai_call_persona_note")
+        val AI_CALL_AUDIO_USAGE = stringPreferencesKey("neha_ai_call_audio_usage")
+        val AI_CALL_VOICE_GAIN = floatPreferencesKey("neha_ai_call_voice_gain")
     }
 
     val preferencesFlow: Flow<NovaPreferences> = context.novaDataStore.data.map { prefs ->
@@ -102,6 +106,8 @@ class SecureStorageManager(private val context: Context) {
             autoAnswerCallerScope = prefs[Keys.AUTO_ANSWER_CALLER_SCOPE] ?: "all",
             aiCallOwnerName = prefs[Keys.AI_CALL_OWNER_NAME] ?: "",
             aiCallPersonaNote = prefs[Keys.AI_CALL_PERSONA_NOTE] ?: "",
+            aiCallAudioUsage = prefs[Keys.AI_CALL_AUDIO_USAGE] ?: "alarm",
+            aiCallVoiceGain = (prefs[Keys.AI_CALL_VOICE_GAIN] ?: 1.6f).coerceIn(1.0f, 2.2f),
         )
     }
 
@@ -191,5 +197,13 @@ class SecureStorageManager(private val context: Context) {
 
     suspend fun setAiCallPersonaNote(note: String) {
         context.novaDataStore.edit { it[Keys.AI_CALL_PERSONA_NOTE] = note.trim().take(300) }
+    }
+
+    suspend fun setAiCallAudioUsage(usage: String) {
+        context.novaDataStore.edit { it[Keys.AI_CALL_AUDIO_USAGE] = usage }
+    }
+
+    suspend fun setAiCallVoiceGain(gain: Float) {
+        context.novaDataStore.edit { it[Keys.AI_CALL_VOICE_GAIN] = gain.coerceIn(1.0f, 2.2f) }
     }
 }

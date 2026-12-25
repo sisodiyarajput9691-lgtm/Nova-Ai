@@ -124,7 +124,7 @@ class NehaVoiceService : Service() {
     private var aiCallCallerNumber = ""
 
     @Volatile
-    private var savedMediaVolumeBeforeAiCall: Int? = null
+    private var savedStreamVolumeBeforeAiCall: Pair<Int, Int>? = null
 
     private val aiCallTranscript: MutableList<Pair<String, String>> =
         Collections.synchronizedList(mutableListOf())
@@ -324,10 +324,13 @@ class NehaVoiceService : Service() {
                 acquireWakeLock()
                 aiCallCallerName = callState.callerName
                 aiCallCallerNumber = callState.callerNumber
-                aiCallStartedAtMs = System.currentTimeMillis()
-                aiCallTranscript.clear()
+                if (aiCallStartedAtMs == 0L) {
+                    aiCallStartedAtMs = System.currentTimeMillis()
+                    aiCallTranscript.clear()
+                }
+                CallController.setMuted(this, false)
                 CallController.setSpeaker(this, true)
-                boostMediaVolumeForAiCall()
+                boostPlaybackStreamForAiCall()
                 scope.launch {
                     startLiveSession(
                         wakePhrase = null,
@@ -335,13 +338,28 @@ class NehaVoiceService : Service() {
                         forAiCall = true,
                         isAutoAnsweredCall = false,
                     )
+                    delay(650L)
+                    if (aiCallMode && CallController.callState.value.phase == NehaCallPhase.ACTIVE) {
+                        CallController.setMuted(this@NehaVoiceService, false)
+                        CallController.setSpeaker(this@NehaVoiceService, true)
+                    }
                 }
             }
 
             ACTION_STOP_AI_CALL -> {
                 if (aiCallMode) {
-                    finalizeAiCallSummaryIfNeeded()
-                    scope.launch { endLiveAndResumeIfAllowed() }
+                    // Keep transcript until the call ends so restarting AI Call merges into one clean summary.
+                    scope.launch {
+                        stopLiveSessionResources()
+                        if (CallController.callState.value.phase == NehaCallPhase.ACTIVE) {
+                            pausedForCall = true
+                            NehaAssistantState.updatePhase(NehaServicePhase.PAUSED, "AI Call Mode paused (call still active)")
+                            updateNotification("Call active • AI paused")
+                        } else {
+                            finalizeAiCallSummaryIfNeeded()
+                            endLiveAndResumeIfAllowed()
+                        }
+                    }
                 }
             }
 
@@ -483,10 +501,12 @@ class NehaVoiceService : Service() {
                             aiCallStartedAtMs = System.currentTimeMillis()
                             aiCallTranscript.clear()
                             acquireWakeLock()
+                            CallController.setMuted(this@NehaVoiceService, false)
                             CallController.setSpeaker(this@NehaVoiceService, true)
-                            boostMediaVolumeForAiCall()
+                            boostPlaybackStreamForAiCall()
                             NehaAssistantState.log("CallSync", "Auto-answered call is ACTIVE; starting AI Call Receptionist on speakerphone")
-                            delay(450L)
+                            delay(500L)
+                            CallController.setSpeaker(this@NehaVoiceService, true)
                             startLiveSession(
                                 wakePhrase = null,
                                 initialText = null,
@@ -513,12 +533,17 @@ class NehaVoiceService : Service() {
                         cancelAutoAnswerCountdown()
                         val wasPausedForCall = pausedForCall
                         pausedForCall = false
-                        if (aiCallMode) {
+                        if (aiCallMode || aiCallStartedAtMs > 0L) {
                             NehaAssistantState.log("CallSync", "Call ended; finalizing AI Call Mode & saving summary")
                             finalizeAiCallSummaryIfNeeded()
-                            endLiveAndResumeIfAllowed()
+                            if (aiCallMode) {
+                                endLiveAndResumeIfAllowed()
+                            } else if (wasPausedForCall && standbyEnabled && !pausedByUser && !liveActive) {
+                                delay(600L)
+                                startOfflineWakeWord()
+                            }
                         } else {
-                            restoreMediaVolumeAfterAiCall()
+                            restorePlaybackStreamAfterAiCall()
                             if (wasPausedForCall && standbyEnabled && !pausedByUser && !liveActive) {
                                 delay(600L)
                                 startOfflineWakeWord()
@@ -596,29 +621,34 @@ class NehaVoiceService : Service() {
         autoAnsweredPendingLive = false
     }
 
-    private fun boostMediaVolumeForAiCall() {
+    private fun boostPlaybackStreamForAiCall() {
         runCatching {
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            val current = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-            val target = (max * 0.80f).toInt().coerceIn(1, max)
-            if (savedMediaVolumeBeforeAiCall == null) {
-                savedMediaVolumeBeforeAiCall = current
+            val stream = when (currentPrefs.aiCallAudioUsage.lowercase(Locale.ROOT)) {
+                AiCallReceptionistHelper.AUDIO_USAGE_ALARM -> AudioManager.STREAM_ALARM
+                AiCallReceptionistHelper.AUDIO_USAGE_VOICE -> AudioManager.STREAM_VOICE_CALL
+                else -> AudioManager.STREAM_MUSIC
+            }
+            val current = am.getStreamVolume(stream)
+            val max = am.getStreamMaxVolume(stream).coerceAtLeast(1)
+            val target = max
+            if (savedStreamVolumeBeforeAiCall == null) {
+                savedStreamVolumeBeforeAiCall = stream to current
             }
             if (current < target) {
-                am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
-                NehaAssistantState.log("Audio", "Boosted speaker media volume $current -> $target/$max for AI Call")
+                am.setStreamVolume(stream, target, 0)
+                NehaAssistantState.log("Audio", "Boosted stream=$stream volume $current -> $target/$max for AI Call")
             }
         }
     }
 
-    private fun restoreMediaVolumeAfterAiCall() {
-        val prev = savedMediaVolumeBeforeAiCall ?: return
-        savedMediaVolumeBeforeAiCall = null
+    private fun restorePlaybackStreamAfterAiCall() {
+        val prev = savedStreamVolumeBeforeAiCall ?: return
+        savedStreamVolumeBeforeAiCall = null
         runCatching {
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            am.setStreamVolume(AudioManager.STREAM_MUSIC, prev, 0)
-            NehaAssistantState.log("Audio", "Restored media volume to $prev")
+            am.setStreamVolume(prev.first, prev.second, 0)
+            NehaAssistantState.log("Audio", "Restored stream=${prev.first} volume to ${prev.second}")
         }
     }
 
@@ -845,7 +875,11 @@ class NehaVoiceService : Service() {
         }
 
         val prefs = currentPrefs
-        audioEngine.startPlayback(isCallMode = forAiCall)
+        audioEngine.startPlayback(
+            isCallMode = forAiCall,
+            callAudioUsage = prefs.aiCallAudioUsage,
+            voiceGain = prefs.aiCallVoiceGain,
+        )
         val ok = liveManager.connect(
             modelName = prefs.liveModelName,
             voiceName = prefs.liveVoiceName,
@@ -1113,7 +1147,7 @@ class NehaVoiceService : Service() {
         val callerNumber = aiCallCallerNumber
         aiCallCallerName = ""
         aiCallCallerNumber = ""
-        restoreMediaVolumeAfterAiCall()
+        restorePlaybackStreamAfterAiCall()
 
         val callerLabel = callerName.ifBlank { callerNumber.ifBlank { "Unknown Caller" } }
         val durationSec = if (started > 0L) ((System.currentTimeMillis() - started) / 1000L).coerceAtLeast(1L) else 0L
@@ -1612,7 +1646,7 @@ class NehaVoiceService : Service() {
         liveManager.disconnect()
         audioEngine.releaseAll(restoreAudioMode = CallController.callState.value.phase == NehaCallPhase.IDLE)
         if (wasAiCall) {
-            restoreMediaVolumeAfterAiCall()
+            restorePlaybackStreamAfterAiCall()
         }
         commitBothTranscripts()
         NehaAssistantState.setServiceFlags(liveConnected = false, muted = false, aiCallActive = false)
@@ -1638,7 +1672,7 @@ class NehaVoiceService : Service() {
         cancelAutoAnswerCountdown()
         aiCallMaxDurationJob?.cancel()
         aiCallMaxDurationJob = null
-        restoreMediaVolumeAfterAiCall()
+        restorePlaybackStreamAfterAiCall()
         standbyEnabled = false
         pausedByUser = false
         pausedForCall = false
@@ -1833,7 +1867,7 @@ class NehaVoiceService : Service() {
         unregisterTelephonyFallback()
         cancelAutoAnswerCountdown()
         aiCallMaxDurationJob?.cancel()
-        restoreMediaVolumeAfterAiCall()
+        restorePlaybackStreamAfterAiCall()
         callObserverJob?.cancel()
         wakeJob?.cancel()
         preRollCaptureJob?.cancel()

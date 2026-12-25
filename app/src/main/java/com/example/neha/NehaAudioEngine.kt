@@ -94,30 +94,29 @@ class NehaAudioEngine(context: Context) {
         synchronized(micLock) {
             stopMicrophoneLocked()
 
-            val source = if (forLiveOrCallConversation) {
-                if (!isCellularCallActive) {
+            val candidateSources = when {
+                isCellularCallActive -> {
+                    // During MODE_IN_CALL, do NOT request audio focus or use VOICE_COMMUNICATION (src=7)
+                    // + software AEC/NS, which caused dead IAudioRecord and -88dB BACK_MIC silence on Vivo.
+                    listOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)
+                }
+                forLiveOrCallConversation -> {
                     configureCommunicationAudio(true)
+                    requestAudioFocus()
+                    listOf(MediaRecorder.AudioSource.VOICE_COMMUNICATION, MediaRecorder.AudioSource.MIC)
                 }
-                requestAudioFocus()
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION
-            } else {
-                if (!isCellularCallActive) {
+                else -> {
                     configureCommunicationAudio(false)
+                    listOf(MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.VOICE_RECOGNITION)
                 }
-                MediaRecorder.AudioSource.MIC
             }
+            val source = candidateSources.first()
 
             val minBuf = AudioRecord.getMinBufferSize(
                 INPUT_SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
             ).coerceAtLeast(INPUT_SAMPLE_RATE / 5 * 2)
-
-            val candidateSources = if (forLiveOrCallConversation) {
-                listOf(source, MediaRecorder.AudioSource.MIC)
-            } else {
-                listOf(source, MediaRecorder.AudioSource.VOICE_RECOGNITION)
-            }
 
             var initialized: AudioRecord? = null
             var chosenSource = source
@@ -146,7 +145,7 @@ class NehaAudioEngine(context: Context) {
                 return null
             }
 
-            if (forLiveOrCallConversation) {
+            if (forLiveOrCallConversation && !isCellularCallActive) {
                 val sessionId = recorder.audioSessionId
                 if (AcousticEchoCanceler.isAvailable()) {
                     echoCanceler = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
@@ -206,7 +205,17 @@ class NehaAudioEngine(context: Context) {
         NehaAssistantState.setServiceFlags(micActive = false)
     }
 
-    fun startPlayback(isCallMode: Boolean = false) {
+    @Volatile
+    private var activeCallModePlayback = false
+
+    @Volatile
+    private var activeCallVoiceGain = 1.0f
+
+    fun startPlayback(
+        isCallMode: Boolean = false,
+        callAudioUsage: String = AiCallReceptionistHelper.AUDIO_USAGE_ALARM,
+        voiceGain: Float = 1.6f,
+    ) {
         synchronized(playbackLock) {
             stopPlaybackLocked()
             val minBuf = AudioTrack.getMinBufferSize(
@@ -216,10 +225,16 @@ class NehaAudioEngine(context: Context) {
             ).coerceAtLeast(OUTPUT_SAMPLE_RATE / 5 * 2)
 
             val usage = if (isCallMode) {
-                AudioAttributes.USAGE_MEDIA
+                when (callAudioUsage.lowercase()) {
+                    AiCallReceptionistHelper.AUDIO_USAGE_ALARM -> AudioAttributes.USAGE_ALARM
+                    AiCallReceptionistHelper.AUDIO_USAGE_ASSISTANT -> AudioAttributes.USAGE_ASSISTANT
+                    AiCallReceptionistHelper.AUDIO_USAGE_VOICE -> AudioAttributes.USAGE_VOICE_COMMUNICATION
+                    else -> AudioAttributes.USAGE_MEDIA
+                }
             } else {
                 AudioAttributes.USAGE_VOICE_COMMUNICATION
             }
+            val bufMultiplier = if (isCallMode) 5 else 3
 
             val track = AudioTrack.Builder()
                 .setAudioAttributes(
@@ -236,11 +251,17 @@ class NehaAudioEngine(context: Context) {
                         .build()
                 )
                 .setTransferMode(AudioTrack.MODE_STREAM)
-                .setBufferSizeInBytes(minBuf * 3)
+                .setBufferSizeInBytes(minBuf * bufMultiplier)
                 .build()
 
             track.play()
             audioTrack = track
+            activeCallModePlayback = isCallMode
+            activeCallVoiceGain = if (isCallMode) AiCallReceptionistHelper.clampVoiceGain(voiceGain) else 1.0f
+            NehaAssistantState.log(
+                "Audio",
+                "AudioTrack started (call=$isCallMode, usage=$callAudioUsage/$usage, gain=$activeCallVoiceGain, mode=${audioManager.mode}, buf=${minBuf * bufMultiplier}, spk=${audioManager.isSpeakerphoneOn})",
+            )
         }
     }
 
@@ -250,14 +271,19 @@ class NehaAudioEngine(context: Context) {
             if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
                 track.play()
             }
+            val payload = if (activeCallModePlayback && activeCallVoiceGain > 1.01f) {
+                AiCallReceptionistHelper.applySoftGainPcm16(pcm24k, activeCallVoiceGain)
+            } else {
+                pcm24k
+            }
             modelTurnInProgress = true
             playbackDrainUntilMs = AiCallReceptionistHelper.computePlaybackDrainUntilMs(
                 nowMs = System.currentTimeMillis(),
                 previousDrainUntilMs = playbackDrainUntilMs,
-                pcmByteCount = pcm24k.size,
+                pcmByteCount = payload.size,
                 sampleRate = OUTPUT_SAMPLE_RATE,
             )
-            track.write(pcm24k, 0, pcm24k.size)
+            track.write(payload, 0, payload.size)
         }
     }
 

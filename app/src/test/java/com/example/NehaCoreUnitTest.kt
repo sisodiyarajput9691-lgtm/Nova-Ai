@@ -416,5 +416,14 @@ class NehaCoreUnitTest {
         assertTrue(fallback.contains("+919999999999"))
         assertTrue(fallback.contains("34s"))
         assertTrue(fallback.contains("shaam 6 baje"))
+
+        // Soft gain boost increases amplitude while clamping safely without wraparound
+        val loudPcm = byteArrayOf(0x00, 0x60, 0x00, 0xA0.toByte()) // +24576, -24576
+        val boosted = AiCallReceptionistHelper.applySoftGainPcm16(loudPcm, 2.2f)
+        val s0 = ((boosted[1].toInt() shl 8) or (boosted[0].toInt() and 0xFF)).toShort()
+        val s1 = ((boosted[3].toInt() shl 8) or (boosted[2].toInt() and 0xFF)).toShort()
+        assertTrue(s0 > 24576 && s0 < Short.MAX_VALUE)
+        assertTrue(s1 < -24576 && s1 > Short.MIN_VALUE)
+        assertEquals(2.2f, AiCallReceptionistHelper.clampVoiceGain(5.0f), 0.001f)
     }
 }

@@ -108,6 +108,8 @@ fun SettingsScreen(
     onAutoAnswerScopeChange: (String) -> Unit = {},
     onAiCallOwnerNameChange: (String) -> Unit = {},
     onAiCallPersonaNoteChange: (String) -> Unit = {},
+    onAiCallAudioUsageChange: (String) -> Unit = {},
+    onAiCallVoiceGainChange: (Float) -> Unit = {},
     onOpenOverlaySettings: () -> Unit = {},
     onSpeechRateChange: (Float) -> Unit,
     onSelectVoice: (String) -> Unit,
@@ -485,6 +487,35 @@ fun SettingsScreen(
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                var voiceGainSlider by remember(preferences.aiCallVoiceGain) {
+                    androidx.compose.runtime.mutableFloatStateOf(preferences.aiCallVoiceGain)
+                }
+                Text("AI Call Speaker Stream (try ALARM vs MEDIA on Vivo)", style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(
+                        listOf(
+                            "alarm" to "ALARM (Loudest)",
+                            "media" to "MEDIA",
+                            "assistant" to "ASSISTANT",
+                            "voice" to "VOICE_CALL",
+                        )
+                    ) { (id, lbl) ->
+                        FilterChip(
+                            selected = preferences.aiCallAudioUsage == id,
+                            onClick = { onAiCallAudioUsageChange(id) },
+                            label = { Text(lbl) },
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(String.format(Locale.US, "AI Call Voice Boost (soft-clipped): %.2fx", voiceGainSlider), style = MaterialTheme.typography.labelLarge)
+                Slider(
+                    value = voiceGainSlider,
+                    onValueChange = { voiceGainSlider = it },
+                    onValueChangeFinished = { onAiCallVoiceGainChange(voiceGainSlider) },
+                    valueRange = 1.0f..2.2f,
                 )
             }
         }

@@ -17,6 +17,36 @@ object AiCallReceptionistHelper {
     const val MAX_DELAY_SECONDS = 35
     const val MAX_AI_CALL_DURATION_MS = 5 * 60 * 1000L
 
+    const val AUDIO_USAGE_MEDIA = "media"
+    const val AUDIO_USAGE_ALARM = "alarm"
+    const val AUDIO_USAGE_ASSISTANT = "assistant"
+    const val AUDIO_USAGE_VOICE = "voice"
+
+    fun clampVoiceGain(gain: Float): Float = gain.coerceIn(1.0f, 2.2f)
+
+    /**
+     * Applies smooth tanh-like soft clipping gain to mono little-endian PCM16 samples
+     * so AI Call speakerphone output is louder without harsh digital distortion.
+     */
+    fun applySoftGainPcm16(pcmLe: ByteArray, gain: Float): ByteArray {
+        val g = clampVoiceGain(gain)
+        if (g <= 1.01f || pcmLe.size < 2) return pcmLe
+        val out = ByteArray(pcmLe.size)
+        val sampleCount = pcmLe.size / 2
+        for (i in 0 until sampleCount) {
+            val lo = pcmLe[i * 2].toInt() and 0xFF
+            val hi = pcmLe[i * 2 + 1].toInt()
+            val sample = ((hi shl 8) or lo).toShort().toDouble() / 32768.0
+            val boosted = sample * g
+            // Fast rational soft limiter: preserves speech clarity while capping peaks smoothly
+            val limited = (boosted / (1.0 + kotlin.math.abs(boosted) * 0.35)).coerceIn(-0.98, 0.98)
+            val sInt = (limited * 32767.0).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+            out[i * 2] = (sInt and 0xFF).toByte()
+            out[i * 2 + 1] = ((sInt shr 8) and 0xFF).toByte()
+        }
+        return out
+    }
+
     fun clampDelaySeconds(seconds: Int): Int =
         seconds.coerceIn(MIN_DELAY_SECONDS, MAX_DELAY_SECONDS)
 

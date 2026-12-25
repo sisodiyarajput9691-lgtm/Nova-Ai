@@ -430,6 +430,8 @@ fun NovaApp(viewModel: NovaViewModel) {
                             onAutoAnswerScopeChange = viewModel::setAutoAnswerCallerScope,
                             onAiCallOwnerNameChange = viewModel::setAiCallOwnerName,
                             onAiCallPersonaNoteChange = viewModel::setAiCallPersonaNote,
+                            onAiCallAudioUsageChange = viewModel::setAiCallAudioUsage,
+                            onAiCallVoiceGainChange = viewModel::setAiCallVoiceGain,
                             onOpenOverlaySettings = { viewModel.permissionManager.openOverlaySettings() },
                             onSpeechRateChange = viewModel::setSpeechRate,
                             onSelectVoice = viewModel::setPreferredVoice,

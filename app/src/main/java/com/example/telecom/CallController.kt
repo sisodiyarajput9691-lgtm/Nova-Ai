@@ -312,8 +312,21 @@ object CallController {
         val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         @Suppress("DEPRECATION")
         return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (enable) {
+                    val speaker = audio.availableCommunicationDevices
+                        .firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                    if (speaker != null) audio.setCommunicationDevice(speaker)
+                } else {
+                    audio.clearCommunicationDevice()
+                }
+            }
             audio.isSpeakerphoneOn = enable
-            val actual = audio.isSpeakerphoneOn
+            val actual = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                audio.communicationDevice?.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER || audio.isSpeakerphoneOn
+            } else {
+                audio.isSpeakerphoneOn
+            }
             ExecutionResult(
                 status = if (actual == enable) ActionVerificationStatus.COMPLETED else ActionVerificationStatus.ATTEMPTED,
                 message = "Speakerphone is now ${if (actual) "ON" else "OFF"}.",

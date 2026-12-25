@@ -1007,6 +1007,14 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { storageManager.setAiCallPersonaNote(note) }
     }
 
+    fun setAiCallAudioUsage(usage: String) {
+        viewModelScope.launch { storageManager.setAiCallAudioUsage(usage) }
+    }
+
+    fun setAiCallVoiceGain(gain: Float) {
+        viewModelScope.launch { storageManager.setAiCallVoiceGain(gain) }
+    }
+
     override fun onCleared() {
         voiceConversationManager.release()
         super.onCleared()

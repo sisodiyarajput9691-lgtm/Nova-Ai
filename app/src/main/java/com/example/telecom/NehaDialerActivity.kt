@@ -236,10 +236,46 @@ private fun NehaDialerScreen(
                                 color = if (aiCallActive) NeuralIndigo else SignalAmber,
                             )
                             Text(
-                                text = "Uses speakerphone + permitted mic audio with echo cancellation. Android blocks third-party apps from direct internal cellular downlink capture. No hidden recording.",
+                                text = "Keep Speakerphone ON & Mic Unmuted! Uses speakerphone + ${if (aiCallActive) "boosted voice" else "permitted mic audio"}. Android 15 non-root blocks direct cellular line injection, so Vivo echo cancellation may soften Neha's voice to the caller.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            if (aiCallActive && (!callState.isSpeakerOn || callState.isMuted)) {
+                                Surface(
+                                    color = AlertCoralContainer,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, AlertCoral),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = when {
+                                                !callState.isSpeakerOn && callState.isMuted ->
+                                                    "WARNING: Speaker is OFF and Call is MUTED — caller cannot hear Neha!"
+                                                !callState.isSpeakerOn ->
+                                                    "WARNING: Speaker is OFF (earpiece) — caller cannot hear Neha!"
+                                                else ->
+                                                    "WARNING: Call Mic is MUTED — caller cannot hear Neha!"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = AlertCoral,
+                                        )
+                                        Button(
+                                            onClick = {
+                                                if (callState.isMuted) onToggleMute()
+                                                if (!callState.isSpeakerOn) onToggleSpeaker()
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = AlertCoral),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text("Fix: Turn Speaker ON & Unmute")
+                                        }
+                                    }
+                                }
+                            }
                             Button(
                                 onClick = onToggleAiCall,
                                 modifier = Modifier.fillMaxWidth(),
