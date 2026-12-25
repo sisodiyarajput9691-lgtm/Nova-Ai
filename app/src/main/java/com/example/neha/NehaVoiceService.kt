@@ -123,6 +123,12 @@ class NehaVoiceService : Service() {
     @Volatile
     private var serverInteractionInProgress = false
 
+    @Volatile
+    private var lastNotificationText: String? = null
+
+    @Volatile
+    private var lastNotificationPaused: Boolean? = null
+
     override fun onCreate() {
         super.onCreate()
         createChannel()
@@ -246,6 +252,8 @@ class NehaVoiceService : Service() {
                 if (liveActive && !aiCallMode) {
                     scope.launch { endLiveAndResumeIfAllowed() }
                 } else {
+                    pausedByUser = false
+                    NehaAssistantState.setServiceFlags(paused = false)
                     val preset = intent?.getStringExtra(EXTRA_TEXT)
                     scope.launch {
                         startLiveSession(wakePhrase = null, initialText = preset, forAiCall = false)
@@ -674,6 +682,7 @@ class NehaVoiceService : Service() {
     private fun onLiveAudioOutput(pcm24k: ByteArray) {
         lastActivityMs = System.currentTimeMillis()
         if (!safetyGate.hasPending() && !aiCallMode) {
+            // Note: onLiveAudioOutput fires ~5x/sec while speaking, so deduplicated updateNotification avoids spamming NMS.
             NehaAssistantState.updatePhase(NehaServicePhase.SPEAKING, "NEHA is speaking")
             updateNotification("NEHA is speaking")
         }
@@ -1176,7 +1185,7 @@ class NehaVoiceService : Service() {
             updateNotification("Mic paused during call")
         } else if (standbyEnabled && pausedByUser) {
             NehaAssistantState.updatePhase(NehaServicePhase.PAUSED, "Listening paused")
-            updateNotification("NEHA paused")
+            updateNotification("NEHA paused • Tap Resume")
         } else {
             stopEverythingAndExit(isEmergency = false)
         }
@@ -1217,6 +1226,8 @@ class NehaVoiceService : Service() {
             NehaServicePhase.STOPPED,
             if (isEmergency) "Emergency stop executed — mic released" else "Standby stopped",
         )
+        lastNotificationText = null
+        lastNotificationPaused = null
         if (isEmergency) NehaAssistantState.log("Safety", "EMERGENCY STOP triggered — all audio/AI resources released")
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -1278,6 +1289,8 @@ class NehaVoiceService : Service() {
 
     private fun promoteToForeground(text: String): Boolean {
         return try {
+            lastNotificationText = text
+            lastNotificationPaused = pausedByUser
             val notif = buildNotification(text)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ServiceCompat.startForeground(this, NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
@@ -1294,6 +1307,11 @@ class NehaVoiceService : Service() {
 
     private fun updateNotification(text: String? = null) {
         val label = text ?: NehaAssistantState.state.value.statusDetail
+        if (label == lastNotificationText && pausedByUser == lastNotificationPaused) {
+            return
+        }
+        lastNotificationText = label
+        lastNotificationPaused = pausedByUser
         runCatching {
             val nm = getSystemService(NotificationManager::class.java)
             nm?.notify(NOTIF_ID, buildNotification(label))

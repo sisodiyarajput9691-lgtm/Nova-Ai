@@ -12,8 +12,8 @@ android {
     applicationId = "com.aistudio.novaai.kxrqvn"
     minSdk = 24
     targetSdk = 36
-    versionCode = 8
-    versionName = "4.0"
+    versionCode = 9
+    versionName = "4.1"
 
     ndk {
       abiFilters += "arm64-v8a"
