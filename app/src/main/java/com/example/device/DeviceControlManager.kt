@@ -42,21 +42,42 @@ class DeviceControlManager(private val context: Context) {
     private val appAliases = mapOf(
         "yt" to listOf("youtube"),
         "youtube" to listOf("youtube"),
+        "यूट्यूब" to listOf("youtube"),
         "whatsapp" to listOf("whatsapp"),
         "wa" to listOf("whatsapp"),
+        "व्हाट्सएप" to listOf("whatsapp"),
+        "व्हाट्सऐप" to listOf("whatsapp"),
+        "इंस्टाग्राम" to listOf("instagram"),
+        "insta" to listOf("instagram"),
+        "instagram" to listOf("instagram"),
         "chrome" to listOf("chrome", "browser"),
+        "क्रोम" to listOf("chrome", "browser"),
         "google" to listOf("google", "chrome"),
+        "गूगल" to listOf("google", "chrome"),
         "maps" to listOf("maps", "google maps"),
+        "मैप्स" to listOf("maps", "google maps"),
         "camera" to listOf("camera"),
+        "कैमरा" to listOf("camera"),
         "gallery" to listOf("photos", "gallery", "albums"),
+        "गैलरी" to listOf("photos", "gallery", "albums"),
         "photos" to listOf("photos", "gallery"),
         "calculator" to listOf("calculator"),
+        "कैलकुलेटर" to listOf("calculator"),
         "clock" to listOf("clock", "alarm"),
+        "क्लॉक" to listOf("clock", "alarm"),
         "calendar" to listOf("calendar"),
+        "कैलेंडर" to listOf("calendar"),
         "messages" to listOf("messages", "sms"),
+        "मैसेज" to listOf("messages", "sms"),
         "phone" to listOf("phone", "dialer", "contacts"),
+        "फोन" to listOf("phone", "dialer", "contacts"),
+        "फ़ोन" to listOf("phone", "dialer", "contacts"),
         "gmail" to listOf("gmail", "mail"),
-        "play store" to listOf("play store", "google play")
+        "जीमेल" to listOf("gmail", "mail"),
+        "play store" to listOf("play store", "google play"),
+        "प्ले स्टोर" to listOf("play store", "google play"),
+        "spotify" to listOf("spotify"),
+        "स्पॉटिफाई" to listOf("spotify"),
     )
 
     fun isOnline(): Boolean {
@@ -167,17 +188,23 @@ class DeviceControlManager(private val context: Context) {
                 status = ActionVerificationStatus.FAILED,
                 message = "$displayName does not expose a launchable activity."
             )
-        return runCatching {
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(launchIntent)
+        val outcome = ActivityLauncherHelper.launchActivity(
+            context = context,
+            intent = launchIntent,
+            fallbackTitle = "Open $displayName",
+            fallbackText = "Tap to launch $displayName",
+        )
+        return if (outcome.dispatched) {
+            val routeNote = if (outcome.usedAccessibilityContext) " via Phone Control" else ""
             ExecutionResult(
                 status = ActionVerificationStatus.ATTEMPTED,
-                message = "Launch intent sent to $displayName ($packageName). Android handles foreground switching independently."
+                message = "Launch intent sent to $displayName ($packageName)$routeNote."
             )
-        }.getOrElse { err ->
+        } else {
+            val fallbackHint = if (outcome.postedTapFallback) " Posted a tap-to-open notification." else ""
             ExecutionResult(
                 status = ActionVerificationStatus.FAILED,
-                message = "Unable to launch $displayName: ${err.localizedMessage ?: "Unknown error"}"
+                message = "Unable to launch $displayName: ${outcome.error ?: "Blocked by Android"}$fallbackHint"
             )
         }
     }
@@ -219,16 +246,21 @@ class DeviceControlManager(private val context: Context) {
             Intent(Settings.ACTION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
         }
 
-        return runCatching {
-            context.startActivity(finalIntent)
+        val outcome = ActivityLauncherHelper.launchActivity(
+            context = context,
+            intent = finalIntent,
+            fallbackTitle = "Open $label",
+            fallbackText = "Tap to open $label",
+        )
+        return if (outcome.dispatched) {
             ExecutionResult(
                 status = ActionVerificationStatus.ATTEMPTED,
                 message = "Opened $label via official Android system intent."
             )
-        }.getOrElse { e ->
+        } else {
             ExecutionResult(
                 status = ActionVerificationStatus.FAILED,
-                message = "Could not open $label: ${e.localizedMessage ?: "System rejected intent."}"
+                message = "Could not open $label: ${outcome.error ?: "System rejected intent."}"
             )
         }
     }
@@ -239,16 +271,21 @@ class DeviceControlManager(private val context: Context) {
         val intent = Intent(Intent.ACTION_VIEW, deepLink).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return runCatching {
-            context.startActivity(intent)
+        val outcome = ActivityLauncherHelper.launchActivity(
+            context = context,
+            intent = intent,
+            fallbackTitle = "YouTube Search",
+            fallbackText = "Tap to search \"$query\"",
+        )
+        return if (outcome.dispatched) {
             ExecutionResult(
                 status = ActionVerificationStatus.ATTEMPTED,
                 message = "Opened YouTube search deep link for \"$query\"."
             )
-        }.getOrElse { e ->
+        } else {
             ExecutionResult(
                 status = ActionVerificationStatus.FAILED,
-                message = "Could not open YouTube search: ${e.localizedMessage ?: "No browser or YouTube app available."}"
+                message = "Could not open YouTube search: ${outcome.error ?: "No browser or YouTube app available."}"
             )
         }
     }
@@ -259,16 +296,21 @@ class DeviceControlManager(private val context: Context) {
         val intent = Intent(Intent.ACTION_VIEW, uri).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return runCatching {
-            context.startActivity(intent)
+        val outcome = ActivityLauncherHelper.launchActivity(
+            context = context,
+            intent = intent,
+            fallbackTitle = "Web Search",
+            fallbackText = "Tap to search \"$query\"",
+        )
+        return if (outcome.dispatched) {
             ExecutionResult(
                 status = ActionVerificationStatus.ATTEMPTED,
                 message = "Opened browser search for \"$query\"."
             )
-        }.getOrElse { e ->
+        } else {
             ExecutionResult(
                 status = ActionVerificationStatus.FAILED,
-                message = "No browser could open search: ${e.localizedMessage ?: "Intent unresolved."}"
+                message = "No browser could open search: ${outcome.error ?: "Intent unresolved."}"
             )
         }
     }
@@ -305,16 +347,21 @@ class DeviceControlManager(private val context: Context) {
         val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return runCatching {
-            context.startActivity(intent)
+        val outcome = ActivityLauncherHelper.launchActivity(
+            context = context,
+            intent = intent,
+            fallbackTitle = "Open Link",
+            fallbackText = safeUrl,
+        )
+        return if (outcome.dispatched) {
             ExecutionResult(
                 status = ActionVerificationStatus.ATTEMPTED,
                 message = "Opened URL: $safeUrl"
             )
-        }.getOrElse { e ->
+        } else {
             ExecutionResult(
                 status = ActionVerificationStatus.FAILED,
-                message = "Could not open $safeUrl: ${e.localizedMessage ?: "Unsupported URL."}"
+                message = "Could not open $safeUrl: ${outcome.error ?: "Unsupported URL."}"
             )
         }
     }
@@ -326,19 +373,24 @@ class DeviceControlManager(private val context: Context) {
             putExtra(Intent.EXTRA_SUBJECT, recipient)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return runCatching {
-            val chooser = Intent.createChooser(intent, "Send message to $recipient").apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(chooser)
+        val chooser = Intent.createChooser(intent, "Send message to $recipient").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val outcome = ActivityLauncherHelper.launchActivity(
+            context = context,
+            intent = chooser,
+            fallbackTitle = "Message draft to $recipient",
+            fallbackText = "Tap to open share sheet and send",
+        )
+        return if (outcome.dispatched) {
             ExecutionResult(
                 status = ActionVerificationStatus.ATTEMPTED,
                 message = "Opened Android share sheet with your confirmed message draft. You control final sending."
             )
-        }.getOrElse { e ->
+        } else {
             ExecutionResult(
                 status = ActionVerificationStatus.FAILED,
-                message = "Unable to open messaging app: ${e.localizedMessage ?: "No messaging handler."}"
+                message = "Unable to open messaging app: ${outcome.error ?: "No messaging handler."}"
             )
         }
     }
@@ -351,28 +403,32 @@ class DeviceControlManager(private val context: Context) {
             putExtra(AlarmClock.EXTRA_SKIP_UI, false)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return runCatching {
-            if (intent.resolveActivity(context.packageManager) != null) {
-                context.startActivity(intent)
-                ExecutionResult(
-                    status = ActionVerificationStatus.ATTEMPTED,
-                    message = String.format(
-                        Locale.US,
-                        "Opened system Clock to confirm %02d:%02d alarm.",
-                        hour.coerceIn(0, 23),
-                        minute.coerceIn(0, 59)
-                    )
+        if (intent.resolveActivity(context.packageManager) == null) {
+            return ExecutionResult(
+                status = ActionVerificationStatus.UNSUPPORTED,
+                message = "No compatible Clock app responded to ACTION_SET_ALARM on this device."
+            )
+        }
+        val outcome = ActivityLauncherHelper.launchActivity(
+            context = context,
+            intent = intent,
+            fallbackTitle = "Confirm Alarm",
+            fallbackText = String.format(Locale.US, "Tap to set %02d:%02d alarm", hour.coerceIn(0, 23), minute.coerceIn(0, 59)),
+        )
+        return if (outcome.dispatched) {
+            ExecutionResult(
+                status = ActionVerificationStatus.ATTEMPTED,
+                message = String.format(
+                    Locale.US,
+                    "Opened system Clock to confirm %02d:%02d alarm.",
+                    hour.coerceIn(0, 23),
+                    minute.coerceIn(0, 59)
                 )
-            } else {
-                ExecutionResult(
-                    status = ActionVerificationStatus.UNSUPPORTED,
-                    message = "No compatible Clock app responded to ACTION_SET_ALARM on this device."
-                )
-            }
-        }.getOrElse { e ->
+            )
+        } else {
             ExecutionResult(
                 status = ActionVerificationStatus.FAILED,
-                message = "Failed to launch system alarm intent: ${e.localizedMessage ?: "Permission or clock error."}"
+                message = "Failed to launch system alarm intent: ${outcome.error ?: "Permission or clock error."}"
             )
         }
     }

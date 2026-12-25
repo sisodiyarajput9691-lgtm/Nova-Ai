@@ -10,17 +10,36 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.local.NovaDatabase
+import com.example.reminders.ReminderManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Android 14/15 prohibits starting a `microphone` foreground service directly from
- * a background BOOT_COMPLETED broadcast. Instead, post a clean notification so the
- * user can tap once to resume offline "Hey Neha" / "Neha" listening legally.
+ * a background BOOT_COMPLETED broadcast. Instead, reschedule active local reminders
+ * and post a clean notification so the user can tap once to resume offline listening.
  */
 class NehaBootReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
         if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_LOCKED_BOOT_COMPLETED) return
+
+        val appContext = context.applicationContext
+        if (action == Intent.ACTION_BOOT_COMPLETED) {
+            val pending = goAsync()
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    val db = NovaDatabase.getInstance(appContext)
+                    ReminderManager(appContext, db.reminderDao(), db.noteDao()).rescheduleActiveReminders()
+                } catch (_: Throwable) {
+                } finally {
+                    pending.finish()
+                }
+            }
+        }
 
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

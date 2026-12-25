@@ -117,9 +117,9 @@ object TaskPlanner {
         // 1c. Volume & Ringer commands
         planVolumeCommand(lower, detectedLanguage)?.let { return it }
 
-        // 1d. Flashlight commands
-        if (lower.contains("flashlight") || lower.contains("torch")) {
-            val turnOff = lower.contains("off") || lower.contains("band")
+        // 1d. Flashlight commands (English, Hinglish & Devanagari)
+        if (lower.contains("flashlight") || lower.contains("torch") || lower.contains("टॉर्च") || lower.contains("फ्लैशलाइट") || lower.contains("फ़्लैशलाइट")) {
+            val turnOff = lower.contains("off") || lower.contains("band") || lower.contains("बंद")
             actions += PlannedAction(
                 id = UUID.randomUUID().toString(),
                 type = NovaActionType.TOGGLE_FLASHLIGHT,
@@ -146,7 +146,7 @@ object TaskPlanner {
         // 2. Follow-up context: "Ab search karo music" when YouTube was just opened
         val isSearchIntent = listOf("search karo", "search ", "khojo", "dhoondho", "dhundo").any { it in lower }
         if (isSearchIntent && (lower.contains("youtube") || lastContextApp.equals("YouTube", ignoreCase = true))) {
-            val query = extractSearchQuery(trimmed)
+            val query = extractSearchQuery(stripped)
             contextApp = "YouTube"
             actions += PlannedAction(
                 id = UUID.randomUUID().toString(),
@@ -167,8 +167,8 @@ object TaskPlanner {
         if ((lower.contains("chrome") || lower.contains("google") || isSearchIntent) &&
             !lower.contains("settings") && !lower.contains("bluetooth") && !lower.contains("wi-fi") && !lower.contains("wifi")
         ) {
-            val query = extractSearchQuery(trimmed)
-            if (query.isNotBlank() && query != lower) {
+            val query = extractSearchQuery(stripped)
+            if (query.isNotBlank() && query.lowercase(Locale.ROOT) != lower) {
                 contextApp = "Chrome"
                 actions += PlannedAction(
                     id = UUID.randomUUID().toString(),
@@ -242,7 +242,7 @@ object TaskPlanner {
                 return NovaBrainResponse(reply, detectedLanguage, actions, usedOfflineFallback = true, modelUsed = "Offline Rule Engine")
             } else {
                 val triggerMillis = parseReminderTimestamp(lower)
-                val title = cleanReminderTitle(trimmed)
+                val title = cleanReminderTitle(stripped)
                 val recurrence = when {
                     lower.contains("daily") || lower.contains("roz") || lower.contains("har din") -> RecurrenceType.DAILY
                     lower.contains("weekly") || lower.contains("har hafte") -> RecurrenceType.WEEKLY
@@ -297,8 +297,8 @@ object TaskPlanner {
 
         // 9. Save note
         if (lower.startsWith("note") || lower.contains("note save") || lower.contains("note likho") || lower.contains("save a note")) {
-            val noteBody = trimmed.replace(Regex("(?i)(save a note|save note|note likho|note save karo|note:)"), "").trim()
-                .ifBlank { trimmed }
+            val noteBody = stripped.replace(Regex("(?i)(save a note|save note|note likho|note save karo|note:)"), "").trim()
+                .ifBlank { stripped }
             actions += PlannedAction(
                 id = UUID.randomUUID().toString(),
                 type = NovaActionType.SAVE_NOTE,
@@ -331,8 +331,8 @@ object TaskPlanner {
             return NovaBrainResponse(reply, detectedLanguage, actions, usedOfflineFallback = true, modelUsed = "Offline Rule Engine")
         }
 
-        // 11. Open installed app ("YouTube kholo", "Open WhatsApp", "Chrome open karo")
-        val appName = extractAppToOpen(trimmed)
+        // 11. Open installed app ("YouTube kholo", "Open WhatsApp", "यूट्यूब खोलो")
+        val appName = extractAppToOpen(stripped)
         if (appName != null) {
             contextApp = appName
             actions += PlannedAction(
@@ -383,12 +383,14 @@ object TaskPlanner {
 
     private fun extractAppToOpen(raw: String): String? {
         val cleaned = stripWakePrefix(raw)
+            .replace(Regex("[.?!,।]+$"), "")
+            .replace(Regex("(?i)^(please|plz|mera|meri|mere)\\s+"), "")
+            .replace(Regex("(?i)\\s+(please|plz|app)$"), "")
+            .trim()
 
         val patterns = listOf(
-            Regex("(?i)^open\\s+([a-zA-Z0-9 ._+]+)$"),
-            Regex("(?i)^launch\\s+([a-zA-Z0-9 ._+]+)$"),
-            Regex("(?i)^start\\s+([a-zA-Z0-9 ._+]+)$"),
-            Regex("(?i)^([a-zA-Z0-9 ._+]+?)\\s+(?:kholo|khol\\s+do|khol|open\\s+karo|chalu\\s+karo|खोलो)$")
+            Regex("(?i)^(?:open|launch|start)\\s+(?:the\\s+)?([\\p{L}\\p{M}0-9 ._+]+)$"),
+            Regex("(?i)^([\\p{L}\\p{M}0-9 ._+]+?)\\s+(?:kholo|khol\\s+do|khol|open\\s+karo|chalu\\s+karo|खोलो|खोल\\s+दो|चालू\\s+करो)$")
         )
         for (regex in patterns) {
             val match = regex.find(cleaned)
@@ -404,7 +406,7 @@ object TaskPlanner {
 
     fun stripWakePrefix(raw: String): String {
         return raw
-            .replace(Regex("(?i)^(hey\\s+neha|neha|hey\\s+nova|nova)[,\\s:]+"), "")
+            .replace(Regex("(?i)^(hey\\s+neha|hey\\s+nya|henya|hanya|neha|hey\\s+nova|nova|हे\\s+नेहा|है\\s+नेहा|हेन्या|नेहा)[,\\s:।]+"), "")
             .trim()
     }
 
@@ -476,9 +478,10 @@ object TaskPlanner {
                 )
         }
 
-        val hindiCallMatch = Regex("(?i)^(.+?)\\s+ko\\s+(?:call|phone)\\s+(?:lagao|karo|laga\\s+do|kar\\s+do)$").find(raw)
-        val engCallMatch = Regex("(?i)^call\\s+(.+)$").find(raw)
-        val target = (hindiCallMatch?.groupValues?.get(1) ?: engCallMatch?.groupValues?.get(1))?.trim().orEmpty()
+        val cleanedRaw = raw.trim().replace(Regex("[.?!,।]+$"), "").trim()
+        val hindiCallMatch = Regex("(?i)^(.+?)\\s+ko\\s+(?:call|phone)\\s+(?:lagao|karo|laga\\s+do|kar\\s+do)$").find(cleanedRaw)
+        val engCallMatch = Regex("(?i)^call\\s+(.+)$").find(cleanedRaw)
+        val target = (hindiCallMatch?.groupValues?.get(1) ?: engCallMatch?.groupValues?.get(1))?.trim()?.trim('.', ',', '!', '?').orEmpty()
         if (target.isNotBlank() && !lower.contains("history") && !lower.contains("log") && !lower.contains("volume")) {
             return NovaBrainResponse(
                 "Please confirm before I call $target.",
@@ -519,6 +522,15 @@ object TaskPlanner {
                 modelUsed = "Offline Rule Engine",
             )
         }
+        if (listOf("normal mode", "ringer normal", "sound on", "unmute phone").any { it in lower }) {
+            return NovaBrainResponse(
+                "Ringer normal mode set kar rahi hoon.",
+                lang,
+                listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.SET_RINGER_MODE, "Set Normal Ringer Mode", target = "normal")),
+                usedOfflineFallback = true,
+                modelUsed = "Offline Rule Engine",
+            )
+        }
         if (!lower.contains("volume") && !lower.contains("awaaz") && !lower.contains("awaz")) return null
 
         val stream = when {
@@ -539,7 +551,7 @@ object TaskPlanner {
             )
         }
         val pctMatch = Regex("(\\d{1,3})\\s*(?:%|percent)?").find(lower)
-        if (pctMatch != null && (lower.contains("percent") || lower.contains("%") || lower.contains("kar do") || lower.contains("set"))) {
+        if (pctMatch != null) {
             val pct = pctMatch.groupValues[1].toIntOrNull()?.coerceIn(0, 100) ?: 50
             return NovaBrainResponse(
                 "$stream volume $pct% set kar rahi hoon.",
@@ -571,17 +583,18 @@ object TaskPlanner {
     }
 
     private fun planAccessibilityCommand(raw: String, lower: String, lang: DetectedLanguage): NovaBrainResponse? {
+        val clean = lower.trim().trim('.', '!', '?', '।')
         return when {
-            lower.contains("neeche scroll") || lower.contains("scroll down") || lower.contains("niche scroll") ->
+            clean.contains("neeche scroll") || clean.contains("scroll down") || clean.contains("niche scroll") ->
                 NovaBrainResponse("Neeche scroll kar rahi hoon.", lang, listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.SCROLL_SCREEN, "Scroll Down", target = "down")), usedOfflineFallback = true, modelUsed = "Offline Rule Engine")
-            lower.contains("upar scroll") || lower.contains("scroll up") ->
+            clean.contains("upar scroll") || clean.contains("scroll up") ->
                 NovaBrainResponse("Upar scroll kar rahi hoon.", lang, listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.SCROLL_SCREEN, "Scroll Up", target = "up")), usedOfflineFallback = true, modelUsed = "Offline Rule Engine")
-            lower == "back" || lower.contains("back jao") || lower.contains("go back") ->
+            clean == "back" || clean.contains("back jao") || clean.contains("go back") || clean.contains("piche jao") ->
                 NovaBrainResponse("Back ja rahi hoon.", lang, listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.NAV_BACK, "Navigate Back")), usedOfflineFallback = true, modelUsed = "Offline Rule Engine")
-            lower == "home" || lower.contains("home jao") || lower.contains("go home") ->
+            clean == "home" || clean.contains("home jao") || clean.contains("go home") || clean.contains("home screen") ->
                 NovaBrainResponse("Home screen par ja rahi hoon.", lang, listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.NAV_HOME, "Navigate Home")), usedOfflineFallback = true, modelUsed = "Offline Rule Engine")
-            lower.contains("type karo") -> {
-                val txt = raw.replace(Regex("(?i)(search mein|mein|type karo)"), "").trim()
+            clean.contains("type karo") -> {
+                val txt = raw.replace(Regex("(?i)(search\\s+mein|\\bmein\\b|type\\s+karo)"), "").trim()
                 if (txt.isNotBlank()) NovaBrainResponse("\"$txt\" type kar rahi hoon.", lang, listOf(PlannedAction(UUID.randomUUID().toString(), NovaActionType.TYPE_TEXT, "Type text", target = "", query = txt)), usedOfflineFallback = true, modelUsed = "Offline Rule Engine") else null
             }
             else -> null
@@ -589,13 +602,12 @@ object TaskPlanner {
     }
 
     private fun extractSearchQuery(raw: String): String {
-        return raw
-            .replace(Regex("(?i)nova[,\\s]*"), "")
+        return stripWakePrefix(raw)
             .replace(Regex("(?i)open chrome[,\\s]*"), "")
             .replace(Regex("(?i)chrome mein\\s*"), "")
             .replace(Regex("(?i)youtube par\\s*"), "")
             .replace(Regex("(?i)youtube mein\\s*"), "")
-            .replace(Regex("(?i)ab\\s+"), "")
+            .replace(Regex("(?i)\\bab\\s+"), "")
             .replace(Regex("(?i)search karo\\s*"), "")
             .replace(Regex("(?i)search for\\s*"), "")
             .replace(Regex("(?i)search\\s*"), "")
@@ -622,6 +634,16 @@ object TaskPlanner {
 
     fun parseReminderTimestamp(lower: String): Long {
         val cal = Calendar.getInstance()
+        val relMinMatch = Regex("(\\d{1,3})\\s*(?:min|mins|minute|minutes|मिनट)\\b").find(lower)
+        val relHrMatch = Regex("(\\d{1,2})\\s*(?:hr|hrs|hour|hours|ghante|ghanta|घंटे|घंटा)\\b").find(lower)
+        if (relMinMatch != null && (lower.contains("baad") || lower.contains("after") || lower.contains("in ") || lower.contains("बाद"))) {
+            cal.add(Calendar.MINUTE, relMinMatch.groupValues[1].toIntOrNull()?.coerceIn(1, 720) ?: 10)
+            return cal.timeInMillis
+        }
+        if (relHrMatch != null && (lower.contains("baad") || lower.contains("after") || lower.contains("in ") || lower.contains("बाद"))) {
+            cal.add(Calendar.HOUR_OF_DAY, relHrMatch.groupValues[1].toIntOrNull()?.coerceIn(1, 48) ?: 1)
+            return cal.timeInMillis
+        }
         if (lower.contains("kal") || lower.contains("tomorrow")) {
             cal.add(Calendar.DAY_OF_YEAR, 1)
         }
@@ -640,14 +662,13 @@ object TaskPlanner {
     }
 
     private fun cleanReminderTitle(raw: String): String {
-        val cleaned = raw
-            .replace(Regex("(?i)nova[,\\s]*"), "")
+        val cleaned = stripWakePrefix(raw)
             .replace(Regex("(?i)(kal|aaj|tomorrow|today|subah|shaam|raat)"), "")
             .replace(Regex("(?i)\\d{1,2}(:\\d{2})?\\s*(am|pm|baje)?"), "")
-            .replace(Regex("(?i)(mujhe|yaad dilana|yaad dila dena|remind me to|remind me|set a reminder for|set reminder|ki)"), "")
+            .replace(Regex("(?i)(mujhe|yaad dilana|yaad dila dena|remind me to|remind me|set a reminder for|set reminder|\\bki\\b)"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
             .trim(',', '.', '?', '!')
-        return cleaned.ifBlank { raw.trim() }
+        return cleaned.ifBlank { stripWakePrefix(raw).trim() }
     }
 }

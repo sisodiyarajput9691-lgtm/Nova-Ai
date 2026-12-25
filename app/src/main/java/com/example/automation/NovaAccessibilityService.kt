@@ -196,29 +196,44 @@ class NovaAccessibilityService : AccessibilityService() {
                 idx++
             }
             for (i in 0 until node.childCount) {
-                walk(node.getChild(i), depth + 1)
+                val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+                try {
+                    walk(child, depth + 1)
+                } finally {
+                    recycleQuietly(child)
+                }
             }
         }
-        runCatching { walk(root, 0) }
+        try {
+            runCatching { walk(root, 0) }
+        } finally {
+            recycleQuietly(root)
+        }
         return sb.toString()
     }
 
     suspend fun clickElementByText(query: String): Boolean {
         val node = findBestMatchingNode(query) ?: return false
-        // Semantic AccessibilityNodeInfo click first
-        var cur: AccessibilityNodeInfo? = node
+        // Semantic AccessibilityNodeInfo click first (node itself, then ancestors up to 8 hops)
+        if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            return true
+        }
+        var cur: AccessibilityNodeInfo? = node.parent
         var hops = 0
-        while (cur != null && hops < 5) {
+        while (cur != null && hops < 8) {
             if (cur.isClickable && cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                 return true
             }
             cur = cur.parent
             hops++
         }
+        if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            return true
+        }
         // Gesture fallback only if semantic click unavailable
         val rect = Rect()
         node.getBoundsInScreen(rect)
-        return dispatchTapGesture(rect.centerX().toFloat(), rect.centerY().toFloat())
+        return if (!rect.isEmpty) dispatchTapGesture(rect.centerX().toFloat(), rect.centerY().toFloat()) else false
     }
 
     suspend fun longPressElementByText(query: String): Boolean {
@@ -342,9 +357,17 @@ class NovaAccessibilityService : AccessibilityService() {
     }
 
     private fun findBestMatchingNode(query: String): AccessibilityNodeInfo? {
-        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return null
         val q = query.trim().lowercase()
         if (q.isEmpty()) return null
+        val roots = buildList {
+            runCatching { rootInActiveWindow }.getOrNull()?.let { add(it) }
+            runCatching { windows }.getOrNull()?.forEach { w ->
+                runCatching { w.root }.getOrNull()?.let { r ->
+                    if (none { it === r }) add(r)
+                }
+            }
+        }
+        if (roots.isEmpty()) return null
         var best: AccessibilityNodeInfo? = null
         var bestScore = Int.MIN_VALUE
 
@@ -369,7 +392,9 @@ class NovaAccessibilityService : AccessibilityService() {
                 walk(node.getChild(i), depth + 1)
             }
         }
-        walk(root, 0)
+        for (root in roots) {
+            runCatching { walk(root, 0) }
+        }
         return best
     }
 

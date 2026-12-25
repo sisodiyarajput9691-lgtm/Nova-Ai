@@ -31,6 +31,7 @@ class GeminiLiveManager(
     private val onOutputTranscript: (String) -> Unit,
     private val onInterrupted: () -> Unit,
     private val onTurnComplete: () -> Unit,
+    private val onInteractionStatus: (String) -> Unit = {},
     private val onExecuteTool: suspend (LiveFunctionCall) -> JSONObject,
     private val onError: (String) -> Unit,
     private val onDisconnected: (reason: String) -> Unit,
@@ -173,7 +174,12 @@ class GeminiLiveManager(
                         scope.launch(Dispatchers.IO) {
                             val result = onExecuteTool(call)
                             if (call.id.isBlank() || !cancelledIds.remove(call.id)) {
-                                webSocket?.send(GeminiProtocol.buildToolResponseMessage(call.id, call.name, result))
+                                val sent = webSocket?.send(
+                                    GeminiProtocol.buildToolResponseMessage(call.id, call.name, result)
+                                ) ?: false
+                                if (!sent) {
+                                    NehaAssistantState.log("GeminiLive", "Failed to send tool response for ${call.name}")
+                                }
                             }
                         }
                     }
@@ -191,6 +197,8 @@ class GeminiLiveManager(
                         scheduleReconnect(250L)
                     }
                 }
+
+                is LiveServerEvent.InteractionStatus -> onInteractionStatus(event.status)
 
                 is LiveServerEvent.Error -> onError(event.message)
             }

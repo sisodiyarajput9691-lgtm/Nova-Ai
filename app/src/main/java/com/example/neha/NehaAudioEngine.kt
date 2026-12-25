@@ -101,17 +101,33 @@ class NehaAudioEngine(context: Context) {
             AudioFormat.ENCODING_PCM_16BIT,
         ).coerceAtLeast(INPUT_SAMPLE_RATE / 5 * 2)
 
-        val recorder = AudioRecord(
-            source,
-            INPUT_SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            minBuf * 2,
-        )
+        val candidateSources = if (forLiveOrCallConversation) {
+            listOf(source, MediaRecorder.AudioSource.MIC)
+        } else {
+            listOf(source, MediaRecorder.AudioSource.VOICE_RECOGNITION)
+        }
 
-        if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-            recorder.release()
-            NehaAssistantState.log("Audio", "AudioRecord failed to initialize (source=$source)")
+        var initialized: AudioRecord? = null
+        for (src in candidateSources.distinct()) {
+            val attempt = runCatching {
+                AudioRecord(
+                    src,
+                    INPUT_SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minBuf * 2,
+                )
+            }.getOrNull()
+            if (attempt != null && attempt.state == AudioRecord.STATE_INITIALIZED) {
+                initialized = attempt
+                break
+            } else {
+                runCatching { attempt?.release() }
+            }
+        }
+
+        val recorder = initialized ?: run {
+            NehaAssistantState.log("Audio", "AudioRecord failed to initialize (sources=$candidateSources)")
             NehaAssistantState.setServiceFlags(micActive = false)
             return null
         }

@@ -52,6 +52,9 @@ interface ReminderDao {
     @Query("SELECT * FROM reminders ORDER BY isCompleted ASC, triggerAtMillis ASC")
     fun observeAll(): Flow<List<ReminderEntity>>
 
+    @Query("SELECT * FROM reminders ORDER BY triggerAtMillis ASC")
+    suspend fun getAllOnce(): List<ReminderEntity>
+
     @Query("SELECT * FROM reminders WHERE id = :id")
     suspend fun getById(id: Long): ReminderEntity?
 

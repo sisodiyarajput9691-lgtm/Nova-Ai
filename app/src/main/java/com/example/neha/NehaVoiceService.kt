@@ -21,6 +21,8 @@ import com.example.R
 import com.example.automation.NovaAccessibilityService
 import com.example.data.local.ActionVerificationStatus
 import com.example.data.local.ChatMessageEntity
+import com.example.data.local.MemoryCategory
+import com.example.data.local.MemoryEntity
 import com.example.data.local.NovaDatabase
 import com.example.data.local.NovaPreferences
 import com.example.data.local.RecurrenceType
@@ -33,6 +35,7 @@ import com.example.reminders.ReminderManager
 import com.example.telecom.CallController
 import com.example.telecom.ContactsHelper
 import com.example.telecom.NehaCallPhase
+import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -114,6 +117,12 @@ class NehaVoiceService : Service() {
     private var pendingWakePhrase: String? = null
     private var pendingInitialText: String? = null
 
+    @Volatile
+    private var lastLiveError: String? = null
+
+    @Volatile
+    private var serverInteractionInProgress = false
+
     override fun onCreate() {
         super.onCreate()
         createChannel()
@@ -138,8 +147,13 @@ class NehaVoiceService : Service() {
             onOutputTranscript = ::onLiveOutputTranscript,
             onInterrupted = ::onLiveInterrupted,
             onTurnComplete = ::onLiveTurnComplete,
+            onInteractionStatus = { status ->
+                serverInteractionInProgress = status.equals("IN_PROGRESS", ignoreCase = true)
+                lastActivityMs = System.currentTimeMillis()
+            },
             onExecuteTool = ::executeLiveTool,
             onError = { msg ->
+                lastLiveError = msg
                 NehaAssistantState.setError(msg)
                 NehaAssistantState.updatePhase(NehaServicePhase.ATTENTION_REQUIRED, msg)
                 updateNotification("Attention: ${msg.take(40)}")
@@ -197,7 +211,9 @@ class NehaVoiceService : Service() {
                 pausedByUser = false
                 NehaAssistantState.setServiceFlags(standbyEnabled = true, paused = false)
                 acquireWakeLock()
-                if (!liveActive && !pausedForCall) {
+                val alreadyListening = wakeJob?.isActive == true &&
+                    NehaAssistantState.state.value.phase == NehaServicePhase.OFFLINE_LISTENING
+                if (!liveActive && !pausedForCall && !alreadyListening) {
                     startOfflineWakeWord(allowResetCircuit = true)
                 }
             }
@@ -461,6 +477,8 @@ class NehaVoiceService : Service() {
                 NehaServicePhase.OFFLINE_LISTENING,
                 "Listening offline • Say \"Hey Neha\" or \"Neha\"",
             )
+            // Keep any recent Gemini Live error visible so the user knows why Live fell back to standby.
+            lastLiveError?.let { NehaAssistantState.setError(it) }
             updateNotification("Offline standby • \"Hey Neha\" / \"Neha\"")
 
             val chunk = ShortArray(1600) // 100ms @ 16kHz
@@ -507,6 +525,8 @@ class NehaVoiceService : Service() {
         liveActive = true
         aiCallMode = forAiCall
         isMuted = false
+        lastLiveError = null
+        serverInteractionInProgress = false
         pendingWakePhrase = wakePhrase
         pendingInitialText = initialText
         lastActivityMs = System.currentTimeMillis()
@@ -578,6 +598,9 @@ class NehaVoiceService : Service() {
 
             // Flush pre-roll PCM captured while connecting so "Neha, volume kam karo" arrives intact.
             val buffered = audioEngine.drainPreRoll()
+            val hasPreRollSpeech = buffered.any { chunk ->
+                NehaAudioEngine.computeRmsLevelBytes(chunk) > 0.14f
+            }
             for (b in buffered) {
                 liveManager.sendAudioChunk(b)
             }
@@ -595,7 +618,7 @@ class NehaVoiceService : Service() {
                     "Experimental AI Call Conversation started on speakerphone. Greet briefly in 1 short sentence and listen to the call.",
                     turnComplete = true,
                 )
-                wake != null && currentPrefs.speakWakeGreeting && buffered.isEmpty() -> {
+                wake != null && currentPrefs.speakWakeGreeting && !hasPreRollSpeech -> {
                     liveManager.sendTextPrompt(
                         "User woke you with '$wake'. Give a very brief response like 'Haan, boliye!' or 'Yes, listening!' and wait.",
                         turnComplete = true,
@@ -761,8 +784,45 @@ class NehaVoiceService : Service() {
         return try {
             when (name) {
                 "open_app" -> {
-                    val res = deviceControl.launchAppByName(argStr("app_name"))
-                    saveTaskLog("Open ${argStr("app_name")}", "OPEN_APP", res.status.name, res.message)
+                    val requested = argStr("app_name")
+                    val res = deviceControl.launchAppByName(requested)
+                    val a11y = NovaAccessibilityService.instance
+                    val finalMsg = if (res.status == ActionVerificationStatus.ATTEMPTED && a11y != null) {
+                        delay(700L)
+                        val fgPkg = a11y.foregroundPackage().orEmpty()
+                        val matched = deviceControl.findMatchingApp(requested)
+                        if (matched != null && fgPkg == matched.packageName) {
+                            "Verified: ${matched.label} is now open."
+                        } else if (fgPkg == packageName || fgPkg.isBlank()) {
+                            "${res.message} If it did not appear on screen, Android may have blocked background launch; check the tap-to-open notification or enable Vivo background pop-up permission."
+                        } else {
+                            res.message
+                        }
+                    } else {
+                        res.message
+                    }
+                    saveTaskLog("Open $requested", "OPEN_APP", res.status.name, finalMsg)
+                    jsonResult(res.status.name, finalMsg)
+                }
+
+                "youtube_search" -> {
+                    val q = argStr("query")
+                    val res = deviceControl.openYouTubeSearch(q)
+                    saveTaskLog("YouTube search $q", "YOUTUBE_SEARCH", res.status.name, res.message)
+                    jsonResult(res.status.name, res.message)
+                }
+
+                "web_search" -> {
+                    val q = argStr("query")
+                    val res = deviceControl.openWebSearch(q)
+                    saveTaskLog("Web search $q", "WEB_SEARCH", res.status.name, res.message)
+                    jsonResult(res.status.name, res.message)
+                }
+
+                "open_url" -> {
+                    val url = argStr("url")
+                    val res = deviceControl.openUrl(url)
+                    saveTaskLog("Open URL $url", "OPEN_URL", res.status.name, res.message)
                     jsonResult(res.status.name, res.message)
                 }
 
@@ -953,17 +1013,77 @@ class NehaVoiceService : Service() {
                     val title = argStr("title")
                     val hour = argInt("hour", -1)
                     val minute = argInt("minute", 0)
+                    val dayOffset = argInt("day_offset", 0).coerceIn(0, 365)
+                    val recHint = argStr("recurrence").lowercase(Locale.ROOT)
+                    val recurrence = when {
+                        recHint.contains("daily") -> RecurrenceType.DAILY
+                        recHint.contains("weekly") -> RecurrenceType.WEEKLY
+                        else -> RecurrenceType.ONCE
+                    }
                     val cal = Calendar.getInstance()
+                    if (dayOffset > 0) cal.add(Calendar.DAY_OF_YEAR, dayOffset)
                     if (hour in 0..23) {
                         cal.set(Calendar.HOUR_OF_DAY, hour)
                         cal.set(Calendar.MINUTE, minute.coerceIn(0, 59))
                         cal.set(Calendar.SECOND, 0)
                         if (cal.timeInMillis <= System.currentTimeMillis()) cal.add(Calendar.DAY_OF_YEAR, 1)
-                    } else {
+                    } else if (dayOffset == 0) {
                         cal.add(Calendar.HOUR_OF_DAY, 1)
                     }
-                    val res = reminderManager.createReminder(title, "", cal.timeInMillis, RecurrenceType.ONCE)
+                    val res = reminderManager.createReminder(title, "", cal.timeInMillis, recurrence)
+                    saveTaskLog("Reminder: $title", "CREATE_REMINDER", res.status.name, res.message)
                     jsonResult(res.status.name, res.message)
+                }
+
+                "list_reminders" -> {
+                    val list = reminderManager.remindersFlow.first().filter { !it.isCompleted }
+                    val summary = if (list.isEmpty()) {
+                        "No active reminders saved."
+                    } else {
+                        list.take(6).joinToString("; ") { "${it.title} (${ReminderManager.formatTime(it.triggerAtMillis)})" }
+                    }
+                    jsonResult("ok", summary)
+                }
+
+                "save_note" -> {
+                    val body = argStr("body").ifBlank { argStr("title") }
+                    val title = argStr("title").ifBlank { body.take(36) }
+                    if (body.isBlank()) {
+                        jsonResult("error", "Note content cannot be empty.")
+                    } else {
+                        reminderManager.saveNote(title, body)
+                        saveTaskLog("Save note $title", "SAVE_NOTE", ActionVerificationStatus.COMPLETED.name, "Saved locally.")
+                        jsonResult("ok", "Saved note \"$title\" locally.")
+                    }
+                }
+
+                "save_memory" -> {
+                    val title = argStr("title").ifBlank { "Preference" }
+                    val content = argStr("content")
+                    if (content.isBlank()) {
+                        jsonResult("error", "Memory content cannot be empty.")
+                    } else {
+                        database.memoryDao().insert(
+                            MemoryEntity(
+                                category = MemoryCategory.PREFERENCE.name,
+                                title = title,
+                                content = content,
+                            )
+                        )
+                        jsonResult("ok", "Saved \"$title\" to personal memory.")
+                    }
+                }
+
+                "clear_memory" -> {
+                    safetyGate.request(
+                        title = "Clear All Personal Memory",
+                        description = "Permanently erase all saved personal memories.",
+                        riskType = "delete",
+                    ) {
+                        database.memoryDao().clearAll()
+                        "All personal memories cleared."
+                    }
+                    jsonResult("confirmation_required", "Ask user to confirm erasing all saved personal memories before calling confirm_pending_action.")
                 }
 
                 "set_alarm" -> {
@@ -1013,7 +1133,11 @@ class NehaVoiceService : Service() {
                 val sec = currentPrefs.autoSleepSeconds
                 if (sec <= 0) continue
                 val phase = NehaAssistantState.state.value.phase
-                if (phase == NehaServicePhase.SPEAKING || phase == NehaServicePhase.ATTENTION_REQUIRED || phase == NehaServicePhase.CONNECTING_LIVE) {
+                if (serverInteractionInProgress ||
+                    phase == NehaServicePhase.SPEAKING ||
+                    phase == NehaServicePhase.ATTENTION_REQUIRED ||
+                    phase == NehaServicePhase.CONNECTING_LIVE
+                ) {
                     lastActivityMs = System.currentTimeMillis()
                     continue
                 }
@@ -1233,7 +1357,7 @@ class NehaVoiceService : Service() {
         liveMicJob?.cancel()
         idleWatchJob?.cancel()
         wakeWordClient.release()
-        audioEngine.releaseAll(restoreAudioMode = false)
+        audioEngine.releaseAll(restoreAudioMode = CallController.callState.value.phase == NehaCallPhase.IDLE)
         releaseWakeLock()
         scope.cancel()
     }

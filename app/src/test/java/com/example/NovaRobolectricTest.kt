@@ -110,5 +110,16 @@ class NovaRobolectricTest {
         val notes = manager.notesFlow.first()
         assertEquals(1, notes.size)
         assertEquals("Grocery", notes.first().title)
+
+        val rescheduled = manager.rescheduleActiveReminders()
+        assertEquals(1, rescheduled)
+    }
+
+    @Test
+    fun `device control resolves Devanagari app alias cleanly`() {
+        val control = DeviceControlManager(context)
+        val res = control.launchAppByName("यूट्यूब")
+        // On Robolectric without YouTube installed, it honestly reports FAILED (never crashes or fakes success).
+        assertEquals(ActionVerificationStatus.FAILED, res.status)
     }
 }

@@ -186,10 +186,13 @@ class DirectGeminiAIEngine(
                     throw e
                 } catch (e: GeminiApiException) {
                     lastError = e
-                    if (e.kind == GeminiErrorKind.INVALID_KEY || e.kind == GeminiErrorKind.MISSING_KEY || e.kind == GeminiErrorKind.NETWORK_ERROR) {
+                    if (e.kind == GeminiErrorKind.INVALID_KEY ||
+                        e.kind == GeminiErrorKind.MISSING_KEY ||
+                        (e.kind == GeminiErrorKind.NETWORK_ERROR && !e.isTimeout)
+                    ) {
                         throw e
                     }
-                    if (e.isTransient && attempt < retries) {
+                    if (e.isTransient && !e.isTimeout && attempt < retries) {
                         Log.w(TAG, "Model $model hit transient ${e.kind} (HTTP ${e.httpCode}); retrying briefly")
                         delay(900L)
                         continue

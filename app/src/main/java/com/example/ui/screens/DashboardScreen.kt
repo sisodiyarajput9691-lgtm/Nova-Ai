@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -20,20 +23,29 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BatteryStd
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.ScreenshotMonitor
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +85,10 @@ import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianSurfaceContainer
 import com.example.ui.theme.PrecisionEmerald
+import com.example.neha.NehaRuntimeState
+import com.example.neha.NehaServicePhase
+import com.example.ui.theme.AlertCoral
+import com.example.ui.theme.SignalAmber
 import com.example.voice.VoicePhase
 import com.example.voice.VoiceUiState
 import java.util.Locale
@@ -87,10 +103,16 @@ private data class QuickActionChip(
 fun DashboardScreen(
     telemetry: DeviceTelemetry,
     voiceState: VoiceUiState,
+    nehaState: NehaRuntimeState = NehaRuntimeState(),
+    microphoneGranted: Boolean = true,
     activeTaskPlan: TaskPlan?,
     upcomingReminders: List<ReminderEntity>,
     memoryCount: Int,
     onOpenVoice: () -> Unit,
+    onStartStandby: () -> Unit = onOpenVoice,
+    onStopStandby: () -> Unit = onOpenVoice,
+    onStartOrEndLive: () -> Unit = onOpenVoice,
+    onRefreshPermissions: () -> Unit = {},
     onOpenChat: () -> Unit,
     onOpenTasks: () -> Unit,
     onOpenReminders: () -> Unit,
@@ -100,15 +122,38 @@ fun DashboardScreen(
     modifier: Modifier = Modifier
 ) {
     var quickInput by rememberSaveable { mutableStateOf("") }
+    var pendingLiveAfterMic by rememberSaveable { mutableStateOf(false) }
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        onRefreshPermissions()
+        if (granted) {
+            if (pendingLiveAfterMic) onStartOrEndLive() else onStartStandby()
+        }
+        pendingLiveAfterMic = false
+    }
 
     val quickActions = listOf(
         QuickActionChip("YouTube", Icons.Default.PlayCircleOutline, "YouTube kholo"),
-        QuickActionChip("Volume 50%", Icons.Default.Wifi, "Volume 50 percent kar do"),
+        QuickActionChip("Volume 50%", Icons.AutoMirrored.Filled.VolumeUp, "Volume 50 percent kar do"),
         QuickActionChip("Bluetooth", Icons.Default.Bluetooth, "Open Bluetooth settings"),
         QuickActionChip("Screen Read", Icons.Default.ScreenshotMonitor, "Current screen par kya likha hai?"),
         QuickActionChip("Device Info", Icons.Default.Memory, "Battery aur storage status batao"),
         QuickActionChip("7 AM Alarm", Icons.Default.Alarm, "Kal subah 7 baje alarm laga dena")
     )
+
+    val dashboardOrbPhase = when {
+        nehaState.phase == NehaServicePhase.SPEAKING || voiceState.phase == VoicePhase.SPEAKING -> VoicePhase.SPEAKING
+        nehaState.phase == NehaServicePhase.PROCESSING || voiceState.phase == VoicePhase.PROCESSING -> VoicePhase.PROCESSING
+        nehaState.phase == NehaServicePhase.OFFLINE_LISTENING ||
+            nehaState.phase == NehaServicePhase.GEMINI_CONNECTED ||
+            nehaState.phase == NehaServicePhase.CONNECTING_LIVE ||
+            nehaState.phase == NehaServicePhase.AI_CALL_ACTIVE ||
+            voiceState.phase == VoicePhase.LISTENING -> VoicePhase.LISTENING
+        nehaState.phase == NehaServicePhase.MIC_UNAVAILABLE || voiceState.phase == VoicePhase.ERROR -> VoicePhase.ERROR
+        else -> VoicePhase.IDLE
+    }
+    val dashboardRms = if (nehaState.isMicActive || nehaState.isGeminiLiveConnected) nehaState.audioLevel else voiceState.rmsLevel
 
     LazyColumn(
         modifier = modifier
@@ -193,27 +238,90 @@ fun DashboardScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     ReactiveVoiceOrb(
-                        phase = voiceState.phase,
-                        rmsLevel = voiceState.rmsLevel,
+                        phase = dashboardOrbPhase,
+                        rmsLevel = dashboardRms,
                         orbSize = 132.dp,
                         tag = "dashboard_voice_orb",
                         onClick = onOpenVoice
                     )
                     Text(
-                        text = when (voiceState.phase) {
-                            VoicePhase.LISTENING -> "Listening in Hindi / English / Hinglish..."
-                            VoicePhase.PROCESSING -> "Neha Brain planning..."
-                            VoicePhase.SPEAKING -> "Neha is speaking..."
-                            else -> "Tap Orb for Voice & Wake Word"
+                        text = when (nehaState.phase) {
+                            NehaServicePhase.OFFLINE_LISTENING -> "Wake Word Active (\"Hey Neha\" / \"Neha\")"
+                            NehaServicePhase.INITIALIZING_KWS -> "Loading offline wake word…"
+                            NehaServicePhase.CONNECTING_LIVE -> "Connecting to Gemini Live…"
+                            NehaServicePhase.GEMINI_CONNECTED -> "Gemini Live Listening…"
+                            NehaServicePhase.SPEAKING -> "Neha is speaking…"
+                            NehaServicePhase.PROCESSING -> "Running command…"
+                            NehaServicePhase.PAUSED -> "Wake Word Paused"
+                            NehaServicePhase.ATTENTION_REQUIRED -> "Attention needed — tap Voice"
+                            NehaServicePhase.MIC_UNAVAILABLE -> "Mic unavailable — check permissions"
+                            NehaServicePhase.AI_CALL_ACTIVE -> "AI Call Mode Active"
+                            else -> when (voiceState.phase) {
+                                VoicePhase.LISTENING -> "Listening in Hindi / English / Hinglish..."
+                                VoicePhase.PROCESSING -> "Neha Brain planning..."
+                                VoicePhase.SPEAKING -> "Neha is speaking..."
+                                else -> "Standby Off — Tap Start Wake Word"
+                            }
                         },
                         style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = when (nehaState.phase) {
+                            NehaServicePhase.OFFLINE_LISTENING -> PrecisionEmerald
+                            NehaServicePhase.GEMINI_CONNECTED, NehaServicePhase.CONNECTING_LIVE -> ElectricCyan
+                            NehaServicePhase.ATTENTION_REQUIRED, NehaServicePhase.PAUSED -> SignalAmber
+                            NehaServicePhase.MIC_UNAVAILABLE -> AlertCoral
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
                     )
                     Text(
-                        text = "Say \"Hey Neha\" or \"Neha\" • e.g. \"Neha, Instagram kholo\"",
+                        text = "Say \"Hey Neha\" or \"Neha\" • e.g. \"Neha, YouTube kholo\"",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                if (nehaState.isStandbyEnabled && !nehaState.isPaused) {
+                                    onStopStandby()
+                                } else if (!microphoneGranted) {
+                                    pendingLiveAfterMic = false
+                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                } else {
+                                    onStartStandby()
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (nehaState.isStandbyEnabled && !nehaState.isPaused) ObsidianBackground else PrecisionEmerald,
+                                contentColor = if (nehaState.isStandbyEnabled && !nehaState.isPaused) AlertCoral else Color.Black,
+                            ),
+                            modifier = Modifier.weight(1f).testTag("dashboard_standby_button")
+                        ) {
+                            Icon(
+                                imageVector = if (nehaState.isStandbyEnabled && !nehaState.isPaused) Icons.Default.Stop else Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (nehaState.isStandbyEnabled && !nehaState.isPaused) "Stop Standby" else "Start Wake Word")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                if (!microphoneGranted) {
+                                    pendingLiveAfterMic = true
+                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                } else {
+                                    onStartOrEndLive()
+                                }
+                            },
+                            modifier = Modifier.weight(1f).testTag("dashboard_live_button")
+                        ) {
+                            Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (nehaState.isGeminiLiveConnected) "End Live" else "Talk Live")
+                        }
+                    }
                 }
             }
         }
@@ -235,6 +343,17 @@ fun DashboardScreen(
                         )
                     },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(
+                        onSend = {
+                            if (quickInput.isNotBlank()) {
+                                val cmd = quickInput
+                                quickInput = ""
+                                onQuickCommand(cmd)
+                                onOpenChat()
+                            }
+                        }
+                    ),
                     shape = RoundedCornerShape(16.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = ElectricCyan,

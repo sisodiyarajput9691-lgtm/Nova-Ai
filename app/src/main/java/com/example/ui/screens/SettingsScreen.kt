@@ -508,6 +508,7 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = "• Battery settings: Set Neha to Unrestricted / Allow high background power usage, enable Autostart if shown, and lock Neha in Recents.\n" +
+                        "• Background app launch (Vivo): In App Info → Permissions → Display pop-up windows while running in the background, set Allow so voice commands can open apps from the home screen.\n" +
                         "• Screen-off listening: Works only while Android/Vivo keeps the microphone Foreground Service alive. Not possible when powered off; after reboot, tap Neha's notification to resume.\n" +
                         "• Android 13–15 restricted settings: For sideloaded Accessibility Service, open App Info → ⋮ → Allow restricted settings first.\n" +
                         "• AI Call Conversation: Experimental speakerphone route; Android blocks third-party apps from direct internal cellular downlink audio capture.",

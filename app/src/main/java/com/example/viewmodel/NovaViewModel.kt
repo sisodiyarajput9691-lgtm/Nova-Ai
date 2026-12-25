@@ -325,6 +325,10 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
             voiceConversationManager.reportError("Microphone permission is not granted. Enable Microphone to talk with NEHA.")
             return
         }
+        // Pause persistent standby mic first so Android's SpeechRecognizer never conflicts on MIC.
+        if (NehaAssistantState.state.value.isStandbyEnabled && !NehaAssistantState.state.value.isPaused) {
+            NehaVoiceService.sendAction(getApplication(), NehaVoiceService.ACTION_PAUSE)
+        }
         voiceConversationManager.startListening { recognizedText ->
             submitCommand(recognizedText, speakReply = true)
         }
@@ -455,9 +459,10 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
                 Log.e(TAG, "Gemini API error (${e.kind}): ${e.message}")
                 val msg = e.message
                 _aiErrorBanner.value = msg
-                val useLocalFallback = e.kind == GeminiErrorKind.MISSING_KEY || e.kind == GeminiErrorKind.NETWORK_ERROR
-                val fallbackPlan = if (useLocalFallback) {
-                    val fb = TaskPlanner.planOffline(trimmed, detectedLang, _activeContextApp.value)
+                // Always try the local deterministic router for supported device actions even if
+                // Gemini REST hit quota/503/timeout/model errors so core phone commands still work!
+                val fb = TaskPlanner.planOffline(trimmed, detectedLang, _activeContextApp.value)
+                val fallbackPlan = if (fb.actions.isNotEmpty() && fb.actions.any { it.type != com.example.ai.NovaActionType.UNSUPPORTED_SYSTEM_CHANGE }) {
                     if (!fb.contextApp.isNullOrBlank()) _activeContextApp.value = fb.contextApp
                     TaskPlanner.buildPlan(trimmed, fb.detectedLanguage, fb.actions, fb.contextApp ?: _activeContextApp.value)
                 } else null
@@ -465,7 +470,10 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
                     _activeTaskPlan.value = fallbackPlan
                     val summary = executeTaskPlanSteps(fallbackPlan, prefs.languageMode, prefs.aiModelTier, isOnline = false)
                     buildString {
+                        append(fb.replyText)
+                        append("\n(Ran locally — Gemini API note: ")
                         append(msg)
+                        append(")")
                         if (summary.extractedDetails.isNotBlank()) {
                             append("\n\n")
                             append(summary.extractedDetails)

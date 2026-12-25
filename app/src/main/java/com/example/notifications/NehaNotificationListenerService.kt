@@ -119,15 +119,14 @@ class NehaNotificationListenerService : NotificationListenerService() {
 
         fun openNotificationByQuery(context: Context, query: String): Boolean {
             val q = query.trim().lowercase(Locale.ROOT)
+            if (q.isEmpty()) return false
             val match = _recent.value.firstOrNull {
                 it.appLabel.lowercase(Locale.ROOT).contains(q) ||
                     it.title.lowercase(Locale.ROOT).contains(q) ||
                     it.text.lowercase(Locale.ROOT).contains(q)
             } ?: return false
-            return runCatching {
-                match.contentIntent?.send()
-                true
-            }.getOrDefault(false)
+            val intent = match.contentIntent ?: return false
+            return com.example.device.ActivityLauncherHelper.sendPendingIntentAllowBal(context, intent)
         }
     }
 }

@@ -33,12 +33,15 @@ object NehaSafetyRules {
         "make the call", "delete it", "pay it", "ok", "okay", "alright",
         "haan", "han", "ha", "ji haan", "kar do", "kardo", "bhej do",
         "thik hai", "theek hai", "bilkul", "yes please",
+        "हाँ", "हां", "हा", "जी हाँ", "जी हां", "कर दो", "करदो", "भेज दो",
+        "ठीक है", "बिल्कुल", "जी",
     )
 
     private val negativePhrases = listOf(
         "no", "nope", "nah", "cancel", "stop", "abort", "wait", "hold on",
         "don't", "do not", "never mind", "skip",
         "nahi", "nahin", "mat", "mat karo", "ruko", "rehne do", "band karo",
+        "नहीं", "नही", "मत", "मत करो", "रुको", "रहने दो", "बंद करो", "कैंसिल",
     )
 
     fun isRiskyUiLabel(label: String?, contentDesc: String? = null, viewId: String? = null): Boolean {
@@ -79,7 +82,7 @@ object NehaSafetyRules {
 
     private fun normalize(text: String): String = text
         .lowercase(Locale.US)
-        .replace(Regex("[^a-z0-9'\\s]"), " ")
+        .replace(Regex("[^a-z0-9'\\u0900-\\u097F\\s]"), " ")
         .replace(Regex("\\s+"), " ")
         .trim()
 }

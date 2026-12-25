@@ -48,10 +48,16 @@ class ReminderManager(
         val saved = entity.copy(id = id)
         val scheduledExact = scheduleSystemReminder(saved)
         val formattedTime = formatTime(safeTime)
-        return if (scheduledExact) {
+        val isRecurring = recurrence != RecurrenceType.ONCE
+        return if (scheduledExact && !isRecurring) {
             ExecutionResult(
                 status = ActionVerificationStatus.COMPLETED,
                 message = "Verified: Reminder \"${saved.title}\" saved & scheduled for $formattedTime (${recurrence.label})."
+            )
+        } else if (isRecurring) {
+            ExecutionResult(
+                status = ActionVerificationStatus.COMPLETED,
+                message = "Saved recurring reminder \"${saved.title}\" for $formattedTime (${recurrence.label}, approximate Android window)."
             )
         } else {
             ExecutionResult(
@@ -59,6 +65,21 @@ class ReminderManager(
                 message = "Saved reminder \"${saved.title}\" for $formattedTime (inexact delivery; enable Exact Alarms in Permissions for minute-accurate triggers)."
             )
         }
+    }
+
+    suspend fun rescheduleActiveReminders(): Int {
+        val now = System.currentTimeMillis()
+        var count = 0
+        val all = runCatching {
+            reminderDao.getAllOnce()
+        }.getOrDefault(emptyList())
+        for (reminder in all) {
+            if (!reminder.isEnabled || reminder.isCompleted) continue
+            if (reminder.triggerAtMillis <= now && reminder.recurrence == RecurrenceType.ONCE.name) continue
+            scheduleSystemReminder(reminder)
+            count++
+        }
+        return count
     }
 
     suspend fun updateReminder(reminder: ReminderEntity) {

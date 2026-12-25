@@ -410,12 +410,18 @@ object GeminiRestClient {
         }
         val parts = candidates.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
             ?: return ""
-        val sb = StringBuilder()
+        val answerSb = StringBuilder()
+        val fallbackSb = StringBuilder()
         for (i in 0 until parts.length()) {
-            val t = parts.optJSONObject(i)?.optString("text").orEmpty()
-            if (t.isNotEmpty()) sb.append(t)
+            val part = parts.optJSONObject(i) ?: continue
+            val t = part.optString("text").orEmpty()
+            if (t.isEmpty()) continue
+            fallbackSb.append(t)
+            if (!part.optBoolean("thought", false)) {
+                answerSb.append(t)
+            }
         }
-        return sb.toString().trim()
+        return (if (answerSb.isNotEmpty()) answerSb else fallbackSb).toString().trim()
     }
 
     internal fun classifyHttpError(httpCode: Int, rawBody: String, modelName: String = ""): GeminiApiException {

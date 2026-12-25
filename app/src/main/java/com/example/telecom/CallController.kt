@@ -311,24 +311,34 @@ object CallController {
                 tm.placeCall(uri, Bundle())
                 ExecutionResult(ActionVerificationStatus.ATTEMPTED, "Calling $displayName ($clean) via Android Telecom.")
             }.getOrElse {
-                // Fallback to ACTION_CALL intent
-                runCatching {
-                    context.startActivity(Intent(Intent.ACTION_CALL, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                // Fallback to ACTION_CALL intent via BAL-aware launcher
+                val outcome = com.example.device.ActivityLauncherHelper.launchActivity(
+                    context = context,
+                    intent = Intent(Intent.ACTION_CALL, uri),
+                    fallbackTitle = "Call $displayName",
+                    fallbackText = "Tap to call $clean",
+                )
+                if (outcome.dispatched) {
                     ExecutionResult(ActionVerificationStatus.ATTEMPTED, "Calling $displayName ($clean).")
-                }.getOrElse { err ->
-                    ExecutionResult(ActionVerificationStatus.FAILED, "Call failed: ${err.message}")
+                } else {
+                    ExecutionResult(ActionVerificationStatus.FAILED, "Call failed: ${outcome.error ?: "Blocked by Android"}")
                 }
             }
         } else {
-            runCatching {
-                context.startActivity(Intent(Intent.ACTION_DIAL, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            val outcome = com.example.device.ActivityLauncherHelper.launchActivity(
+                context = context,
+                intent = Intent(Intent.ACTION_DIAL, uri),
+                fallbackTitle = "Dial $displayName",
+                fallbackText = "Tap to dial $clean",
+            )
+            if (outcome.dispatched) {
                 ExecutionResult(
                     ActionVerificationStatus.ATTEMPTED,
                     "Opened dialer for $displayName ($clean). Grant Call Phone permission for direct dialing.",
                     permissionAction = "PHONE",
                 )
-            }.getOrElse {
-                ExecutionResult(ActionVerificationStatus.FAILED, "Could not open dialer: ${it.message}")
+            } else {
+                ExecutionResult(ActionVerificationStatus.FAILED, "Could not open dialer: ${outcome.error ?: "Blocked by Android"}")
             }
         }
     }

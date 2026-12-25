@@ -20,6 +20,7 @@ sealed interface LiveServerEvent {
     data class ToolCallCancellation(val ids: List<String>) : LiveServerEvent
     data class ResumptionUpdate(val newHandle: String, val resumable: Boolean) : LiveServerEvent
     data class GoAway(val timeLeft: String?) : LiveServerEvent
+    data class InteractionStatus(val status: String) : LiveServerEvent
     data class Error(val message: String) : LiveServerEvent
 }
 
@@ -194,6 +195,12 @@ object GeminiProtocol {
             events.add(LiveServerEvent.GoAway(ga.optString("timeLeft").ifBlank { null }))
         }
 
+        val status = root.optString("interactionStatus")
+            .ifBlank { root.optString("interaction_status") }
+        if (status.isNotBlank()) {
+            events.add(LiveServerEvent.InteractionStatus(status))
+        }
+
         return events
     }
 
@@ -218,6 +225,9 @@ object GeminiProtocol {
 
     fun buildToolDeclarations(): JSONArray = JSONArray().apply {
         put(fn("open_app", "Opens an installed Android app by name (Instagram, YouTube, WhatsApp, Chrome, etc.).", JSONObject().put("app_name", strProp("App name or package name")), listOf("app_name")))
+        put(fn("youtube_search", "Opens YouTube search results for a query.", JSONObject().put("query", strProp("Search query")), listOf("query")))
+        put(fn("web_search", "Opens a Google web search in the browser for a query.", JSONObject().put("query", strProp("Search query")), listOf("query")))
+        put(fn("open_url", "Opens a safe https:// website URL in the browser.", JSONObject().put("url", strProp("Full URL or domain")), listOf("url")))
         put(fn("open_settings", "Opens an Android settings screen (Main, Wi-Fi, Bluetooth, Display, Sound, Battery, Notifications, Accessibility).", JSONObject().put("section", strProp("Settings section")), listOf("section")))
         put(fn("set_volume", "Sets volume percentage (0-100) for a stream (media, ring, alarm, call, notification) and verifies actual level.", JSONObject().put("stream", strProp("media, ring, alarm, call, or notification")).put("percent", intProp("0 to 100")), listOf("stream", "percent")))
         put(fn("adjust_volume", "Increases or decreases volume for a stream.", JSONObject().put("stream", strProp("media, ring, alarm, call, or notification")).put("direction", strProp("up or down")), listOf("stream", "direction")))
@@ -240,7 +250,11 @@ object GeminiProtocol {
         put(fn("read_notifications", "Reads recent authorized notifications when Notification Reader access is enabled."))
         put(fn("open_notification", "Opens a recent notification matching an app name, sender, or keyword.", JSONObject().put("query", strProp("Search query")), listOf("query")))
         put(fn("draft_message", "Prepares a message draft for review without auto-sending (always confirmation gated).", JSONObject().put("recipient", strProp("Recipient")).put("message", strProp("Message text")), listOf("recipient", "message")))
-        put(fn("create_reminder", "Saves a local AlarmManager reminder.", JSONObject().put("title", strProp("Reminder title")).put("hour", intProp("Hour 0-23")).put("minute", intProp("Minute 0-59")), listOf("title")))
+        put(fn("create_reminder", "Saves a local AlarmManager reminder.", JSONObject().put("title", strProp("Reminder title")).put("hour", intProp("Hour 0-23")).put("minute", intProp("Minute 0-59")).put("day_offset", intProp("0 for today, 1 for tomorrow")).put("recurrence", strProp("once, daily, or weekly")), listOf("title")))
+        put(fn("list_reminders", "Lists upcoming active reminders saved on this device."))
+        put(fn("save_note", "Saves a local note on this device.", JSONObject().put("title", strProp("Short note title")).put("body", strProp("Full note content")), listOf("body")))
+        put(fn("save_memory", "Saves a user preference or personal memory locally (only when explicitly asked).", JSONObject().put("title", strProp("Short title")).put("content", strProp("Detail to remember")), listOf("title", "content")))
+        put(fn("clear_memory", "Requests clearing all personal memories (always confirmation gated)."))
         put(fn("set_alarm", "Opens system Clock to set an alarm.", JSONObject().put("hour", intProp("Hour 0-23")).put("minute", intProp("Minute 0-59")).put("label", strProp("Optional label")), listOf("hour", "minute")))
         put(fn("confirm_pending_action", "Executes the pending sensitive action ONLY after user explicitly confirms."))
         put(fn("cancel_pending_action", "Cancels any pending sensitive action."))

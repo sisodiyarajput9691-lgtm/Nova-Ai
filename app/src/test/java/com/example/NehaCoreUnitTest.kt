@@ -273,4 +273,103 @@ class NehaCoreUnitTest {
         assertEquals(0, breaker.recentCount())
         assertFalse(breaker.recordUnexpectedDisconnect())
     }
+
+    @Test
+    fun `safety gate accepts Devanagari Hindi confirmations and cancellations`() = runBlocking {
+        var fired = false
+        val gate = NehaSafetyGate(uiListener = {})
+        gate.request("Call Mummy", "Dial +91...", "call") {
+            fired = true
+            "Dialing"
+        }
+        assertEquals(SpeechConfirmDecision.CONFIRMED, gate.onUserSpeechChunk("हाँ कर दो"))
+        assertTrue(gate.confirmFromModelTool() is NehaConfirmOutcome.Executed)
+        assertTrue(fired)
+
+        var fired2 = false
+        gate.request("Clear Memory", "Delete all", "delete") {
+            fired2 = true
+            "Cleared"
+        }
+        assertEquals(SpeechConfirmDecision.CANCELLED, gate.onUserSpeechChunk("नहीं मत करो"))
+        assertFalse(fired2)
+        assertFalse(gate.hasPending())
+    }
+
+    @Test
+    fun `gemini REST extractGeneratedText skips thought parts before JSON answer`() {
+        val raw = """
+            {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      {"thought": true, "text": "Let me plan the JSON output carefully."},
+                      {"text": "{\"reply\":\"Haan!\",\"detectedLanguage\":\"HINGLISH\",\"actions\":[]}"}
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val extracted = GeminiRestClient.extractGeneratedText(raw)
+        assertEquals("""{"reply":"Haan!","detectedLanguage":"HINGLISH","actions":[]}""", extracted)
+    }
+
+    @Test
+    fun `gemini live protocol declares all phone tools and parses interactionStatus`() {
+        val setup = JSONObject(
+            GeminiProtocol.buildSetupMessage("gemini-3.8-live-extended-thinking", "Aoede", "You are Neha.")
+        ).getJSONObject("setup")
+        val names = setup.getJSONArray("tools").getJSONObject(0).getJSONArray("functionDeclarations").let { arr ->
+            (0 until arr.length()).map { arr.getJSONObject(it).getString("name") }.toSet()
+        }
+        listOf(
+            "open_app", "youtube_search", "web_search", "open_url",
+            "create_reminder", "list_reminders", "save_note", "save_memory", "clear_memory",
+            "call_contact", "answer_call", "reject_call", "end_call",
+            "set_volume", "adjust_volume", "set_ringer_mode", "toggle_flashlight",
+            "read_screen", "tap_element", "scroll_screen", "type_text", "navigate_global",
+        ).forEach { expected ->
+            assertTrue("Missing live tool: $expected", expected in names)
+        }
+        val statusEvents = GeminiProtocol.parseServerMessage("""{"interactionStatus":"IN_PROGRESS"}""")
+        assertTrue(statusEvents.any { it is LiveServerEvent.InteractionStatus && it.status == "IN_PROGRESS" })
+    }
+
+    @Test
+    fun `offline planner handles Devanagari, trailing punctuation, bare volume percent, and relative reminders`() {
+        assertEquals("यूट्यूब खोलो", TaskPlanner.stripWakePrefix("हे नेहा, यूट्यूब खोलो"))
+        val yt = TaskPlanner.planOffline("हे नेहा, यूट्यूब खोलो।", DetectedLanguage.HINDI, null)
+        assertEquals(NovaActionType.OPEN_APP, yt.actions.first().type)
+        assertEquals("यूट्यूब", yt.actions.first().target)
+
+        val openPunct = TaskPlanner.planOffline("Hey Neha, please open YouTube.", DetectedLanguage.ENGLISH, null)
+        assertEquals(NovaActionType.OPEN_APP, openPunct.actions.first().type)
+        assertEquals("YouTube", openPunct.actions.first().target)
+
+        val callPunct = TaskPlanner.planOffline("Neha, call Mummy.", DetectedLanguage.ENGLISH, null)
+        assertEquals(NovaActionType.CALL_CONTACT, callPunct.actions.first().type)
+        assertEquals("Mummy", callPunct.actions.first().target)
+
+        val bareVol = TaskPlanner.planOffline("Volume 40", DetectedLanguage.ENGLISH, null)
+        assertEquals(NovaActionType.SET_VOLUME, bareVol.actions.first().type)
+        assertEquals(40, bareVol.actions.first().hour)
+
+        val normalRinger = TaskPlanner.planOffline("normal mode kar do", DetectedLanguage.HINGLISH, null)
+        assertEquals(NovaActionType.SET_RINGER_MODE, normalRinger.actions.first().type)
+        assertEquals("normal", normalRinger.actions.first().target)
+
+        val now = System.currentTimeMillis()
+        val relTs = TaskPlanner.parseReminderTimestamp("10 minute baad yaad dilana")
+        assertTrue(relTs in (now + 8 * 60_000L)..(now + 12 * 60_000L))
+
+        val ytSearch = TaskPlanner.planOffline("Hey Neha, YouTube par Arijit Singh search karo", DetectedLanguage.HINGLISH, "YouTube")
+        assertEquals(NovaActionType.YOUTUBE_SEARCH, ytSearch.actions.first().type)
+        assertFalse(ytSearch.actions.first().query.contains("Neha", ignoreCase = true))
+
+        val torch = TaskPlanner.planOffline("टॉर्च बंद करो", DetectedLanguage.HINDI, null)
+        assertEquals(NovaActionType.TOGGLE_FLASHLIGHT, torch.actions.first().type)
+        assertEquals("off", torch.actions.first().query)
+    }
 }
