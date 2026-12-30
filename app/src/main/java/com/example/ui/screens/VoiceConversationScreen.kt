@@ -127,7 +127,7 @@ fun VoiceConversationScreen(
         nehaState.phase == NehaServicePhase.GEMINI_CONNECTED || nehaState.phase == NehaServicePhase.CONNECTING_LIVE ->
             nehaState.phase.label to ElectricCyan
         nehaState.phase == NehaServicePhase.SPEAKING || voiceState.phase == VoicePhase.SPEAKING ->
-            "NEHA Speaking" to Color(0xFFA855F7)
+            "Alexa Speaking" to Color(0xFFA855F7)
         nehaState.phase == NehaServicePhase.AI_CALL_ACTIVE ->
             "AI Call Conversation Active" to Color(0xFFA855F7)
         nehaState.phase == NehaServicePhase.ATTENTION_REQUIRED || nehaState.phase == NehaServicePhase.PAUSED ||
@@ -172,7 +172,7 @@ fun VoiceConversationScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Neha Voice",
+                    text = "Alexa Voice",
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
@@ -180,7 +180,7 @@ fun VoiceConversationScreen(
                     text = if (!nehaState.lastWakePhrase.isNullOrBlank()) {
                         "Last wake: \"${nehaState.lastWakePhrase}\" (#${nehaState.wakeCount})"
                     } else {
-                        "Wake phrases: \"Hey Neha\" & \"Neha\""
+                        "Wake phrases: \"Hey Alexa\" & \"Neha\""
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = PrecisionEmerald,
@@ -192,7 +192,7 @@ fun VoiceConversationScreen(
                         context.startActivity(Intent(context, NehaDialerActivity::class.java))
                     },
                 ) {
-                    Icon(Icons.Default.Phone, contentDescription = "NEHA Phone", modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Phone, contentDescription = "Alexa Phone", modifier = Modifier.size(16.dp))
                 }
                 OutlinedButton(
                     onClick = onSwitchToTextChat,
@@ -441,7 +441,7 @@ fun VoiceConversationScreen(
             Text(
                 text = nehaState.liveUserTranscript.ifBlank {
                     voiceState.liveTranscript.ifBlank {
-                        "Try: \"Hey Neha, volume 50 percent kar do\" or \"Neha, mummy ko call lagao\""
+                        "Try: \"Hey Alexa, volume 50 percent kar do\" or \"Neha, mummy ko call lagao\""
                     }
                 },
                 style = MaterialTheme.typography.bodyMedium,
@@ -450,12 +450,12 @@ fun VoiceConversationScreen(
         }
 
         NovaSurfaceCard(borderColor = NeuralIndigo.copy(alpha = 0.45f), modifier = Modifier.fillMaxWidth()) {
-            Text("NEHA RESPONSE", style = MaterialTheme.typography.labelSmall, color = Color(0xFFA855F7))
+            Text("ALEXA RESPONSE", style = MaterialTheme.typography.labelSmall, color = Color(0xFFA855F7))
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = nehaState.liveAssistantTranscript.ifBlank {
                     voiceState.lastAiReply.ifBlank {
-                        "Neha speaks Hindi, English, and Hinglish naturally via direct Gemini Live API with instant interruption."
+                        "Alexa speaks Hindi, English, and Hinglish naturally via direct Gemini Live API with instant interruption."
                     }
                 },
                 style = MaterialTheme.typography.bodyMedium,

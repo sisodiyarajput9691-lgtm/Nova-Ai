@@ -93,6 +93,7 @@ class NehaVoiceService : Service() {
     private lateinit var wakeWordClient: WakeWordRemoteClient
     private lateinit var safetyGate: NehaSafetyGate
     private lateinit var liveManager: GeminiLiveManager
+    private lateinit var toolExecutor: com.example.agent.AlexaToolExecutor
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wakeJob: Job? = null
@@ -183,6 +184,22 @@ class NehaVoiceService : Service() {
             handleIsolatedKwsFailure(reason, circuitTripped)
         }
         safetyGate = NehaSafetyGate()
+        toolExecutor = com.example.agent.AlexaToolExecutor(
+            context = this,
+            safetyGate = safetyGate,
+            database = database,
+            deviceControl = deviceControl,
+            volumeControl = volumeControl,
+            reminderManager = reminderManager,
+            onRequestEndConversation = {
+                scope.launch {
+                    delay(1200L)
+                    endLiveAndResumeIfAllowed()
+                }
+            },
+            aiCallModeProvider = { aiCallMode },
+            preferredModelProvider = { currentPrefs.customRestModel.ifBlank { currentPrefs.aiModelTier.modelId } },
+        )
 
         liveManager = GeminiLiveManager(
             context = this,
@@ -1068,13 +1085,13 @@ class NehaVoiceService : Service() {
         commitBothTranscripts()
         if (safetyGate.hasPending()) {
             NehaAssistantState.updatePhase(NehaServicePhase.ATTENTION_REQUIRED, "Confirmation needed")
-            updateNotification("NEHA needs your confirmation")
+            updateNotification("Alexa needs your confirmation")
         } else {
             NehaAssistantState.updatePhase(
                 if (aiCallMode) NehaServicePhase.AI_CALL_ACTIVE else NehaServicePhase.GEMINI_CONNECTED,
                 if (aiCallMode) "AI Call Mode active" else "Gemini Live listening",
             )
-            updateNotification(if (aiCallMode) "AI Call Mode ACTIVE" else "NEHA Live listening")
+            updateNotification(if (aiCallMode) "AI Call Mode ACTIVE" else "Alexa Live listening")
         }
     }
 
@@ -1230,18 +1247,6 @@ class NehaVoiceService : Service() {
             NehaAssistantState.updatePhase(NehaServicePhase.PROCESSING, "Running $name…")
         }
 
-        fun argStr(k: String): String = call.args[k]?.toString().orEmpty()
-        fun argInt(k: String, default: Int = 0): Int = when (val v = call.args[k]) {
-            is Number -> v.toInt()
-            is String -> v.toIntOrNull() ?: default
-            else -> default
-        }
-        fun argBool(k: String, default: Boolean = false): Boolean = when (val v = call.args[k]) {
-            is Boolean -> v
-            is String -> v.equals("true", ignoreCase = true)
-            else -> default
-        }
-
         // Security guard: during an auto-answered incoming call, prevent callers from
         // manipulating phone settings, reading notifications/screen, placing calls, or wiping memory.
         if (aiCallMode && aiCallIsAutoAnswered && name !in setOf("end_call", "end_conversation", "save_note")) {
@@ -1249,357 +1254,17 @@ class NehaVoiceService : Service() {
             return jsonResult("error", "This tool is disabled during an incoming AI call for security.")
         }
 
-        return try {
-            when (name) {
-                "open_app" -> {
-                    val requested = argStr("app_name")
-                    val res = deviceControl.launchAppByName(requested)
-                    val a11y = NovaAccessibilityService.instance
-                    val finalMsg = if (res.status == ActionVerificationStatus.ATTEMPTED && a11y != null) {
-                        delay(700L)
-                        val fgPkg = a11y.foregroundPackage().orEmpty()
-                        val matched = deviceControl.findMatchingApp(requested)
-                        if (matched != null && fgPkg == matched.packageName) {
-                            "Verified: ${matched.label} is now open."
-                        } else if (fgPkg == packageName || fgPkg.isBlank()) {
-                            "${res.message} If it did not appear on screen, Android may have blocked background launch; check the tap-to-open notification or enable Vivo background pop-up permission."
-                        } else {
-                            res.message
-                        }
-                    } else {
-                        res.message
-                    }
-                    saveTaskLog("Open $requested", "OPEN_APP", res.status.name, finalMsg)
-                    jsonResult(res.status.name, finalMsg)
-                }
-
-                "youtube_search" -> {
-                    val q = argStr("query")
-                    val res = deviceControl.openYouTubeSearch(q)
-                    saveTaskLog("YouTube search $q", "YOUTUBE_SEARCH", res.status.name, res.message)
-                    jsonResult(res.status.name, res.message)
-                }
-
-                "web_search" -> {
-                    val q = argStr("query")
-                    val res = deviceControl.openWebSearch(q)
-                    saveTaskLog("Web search $q", "WEB_SEARCH", res.status.name, res.message)
-                    jsonResult(res.status.name, res.message)
-                }
-
-                "open_url" -> {
-                    val url = argStr("url")
-                    val res = deviceControl.openUrl(url)
-                    saveTaskLog("Open URL $url", "OPEN_URL", res.status.name, res.message)
-                    jsonResult(res.status.name, res.message)
-                }
-
-                "open_settings" -> {
-                    val res = deviceControl.openSettingsPage(argStr("section"))
-                    saveTaskLog("Settings ${argStr("section")}", "OPEN_SETTINGS", res.status.name, res.message)
-                    jsonResult(res.status.name, res.message)
-                }
-
-                "set_volume" -> {
-                    val stream = volumeControl.parseStream(argStr("stream"))
-                    val res = volumeControl.setVolumePercent(stream, argInt("percent", 50))
-                    saveTaskLog("Set ${stream.label} volume", "SET_VOLUME", res.status.name, res.message)
-                    jsonResult(res.status.name, res.message)
-                }
-
-                "adjust_volume" -> {
-                    val stream = volumeControl.parseStream(argStr("stream"))
-                    val up = !argStr("direction").equals("down", ignoreCase = true)
-                    val res = volumeControl.adjustVolume(stream, up)
-                    saveTaskLog("${stream.label} volume ${if (up) "up" else "down"}", "ADJUST_VOLUME", res.status.name, res.message)
-                    jsonResult(res.status.name, res.message)
-                }
-
-                "set_ringer_mode" -> {
-                    val res = volumeControl.setRingerMode(argStr("mode"))
-                    saveTaskLog("Ringer mode", "RINGER", res.status.name, res.message)
-                    jsonResult(res.status.name, res.message)
-                }
-
-                "toggle_flashlight" -> {
-                    val res = volumeControl.setFlashlight(argBool("enabled", true))
-                    saveTaskLog("Flashlight", "FLASHLIGHT", res.status.name, res.message)
-                    jsonResult(res.status.name, res.message)
-                }
-
-                "call_contact" -> {
-                    val recipient = argStr("recipient")
-                    val matches = ContactsHelper.searchContacts(this, recipient)
-                    when {
-                        matches.isEmpty() -> jsonResult("error", "No contact/number found for '$recipient'. Check Contacts permission or ask for the number.")
-                        matches.size > 1 -> {
-                            val opts = matches.joinToString("; ") { "${it.displayName} (${it.label}: ${it.phoneNumber})" }
-                            jsonResult("ambiguous", "Multiple contacts matched '$recipient': $opts. Ask the user which one to call.")
-                        }
-                        else -> {
-                            val target = matches.first()
-                            safetyGate.request(
-                                title = "Call ${target.displayName}",
-                                description = "Place a phone call to ${target.displayName} (${target.phoneNumber}).",
-                                riskType = "call",
-                            ) {
-                                val r = CallController.placeCallNumber(this, target.phoneNumber, target.displayName)
-                                saveTaskLog("Call ${target.displayName}", "CALL", r.status.name, r.message)
-                                r.message
-                            }
-                            JSONObject()
-                                .put("status", "confirmation_required")
-                                .put("instruction", "Ask the user verbally: 'Should I call ${target.displayName}?' Call confirm_pending_action ONLY after they clearly say yes.")
-                        }
-                    }
-                }
-
-                "answer_call" -> {
-                    val res = CallController.answerCall(this)
-                    saveTaskLog("Answer Call", "ANSWER_CALL", res.status.name, res.message)
-                    jsonResult(res.status.name, res.message)
-                }
-
-                "reject_call" -> {
-                    val res = CallController.rejectOrEndCall(this, preferReject = true)
-                    saveTaskLog("Reject Call", "REJECT_CALL", res.status.name, res.message)
-                    jsonResult(res.status.name, res.message)
-                }
-
-                "end_call" -> {
-                    if (aiCallMode) {
-                        scope.launch {
-                            delay(2500L) // Let Neha's closing line finish over speakerphone before hanging up
-                            val res = CallController.rejectOrEndCall(this@NehaVoiceService, preferReject = false)
-                            saveTaskLog("End Call", "END_CALL", res.status.name, res.message)
-                        }
-                        jsonResult("ok", "Ending call politely after your goodbye.")
-                    } else {
-                        val res = CallController.rejectOrEndCall(this, preferReject = false)
-                        saveTaskLog("End Call", "END_CALL", res.status.name, res.message)
-                        jsonResult(res.status.name, res.message)
-                    }
-                }
-
-                "set_call_speaker" -> {
-                    val res = CallController.setSpeaker(this, argBool("enabled", true))
-                    jsonResult(res.status.name, res.message)
-                }
-
-                "set_call_mute" -> {
-                    val res = CallController.setMuted(this, argBool("muted", true))
-                    jsonResult(res.status.name, res.message)
-                }
-
-                "toggle_call_hold" -> {
-                    val res = CallController.toggleHold()
-                    jsonResult(res.status.name, res.message)
-                }
-
-                "get_device_info" -> {
-                    val t = deviceControl.getDeviceTelemetry()
-                    val call = CallController.callState.value
-                    val fg = NovaAccessibilityService.instance?.foregroundPackage() ?: "unknown"
-                    val summary = String.format(
-                        Locale.US,
-                        "%s %s | %s | Battery: %d%% (%s) | Storage: %.1f/%.1f GB free | Network: %s | %s | Foreground: %s | Call: %s",
-                        t.manufacturer, t.deviceModel, t.androidVersion, t.batteryPercent,
-                        if (t.isCharging) "charging" else "battery",
-                        t.availableStorageGb, t.totalStorageGb, t.networkStatus,
-                        volumeControl.getAudioSummary(), fg, call.phase.label,
-                    )
-                    jsonResult("ok", summary)
-                }
-
-                "read_screen" -> {
-                    val a11y = NovaAccessibilityService.instance
-                        ?: return jsonResult("permission_required", "NEHA Phone Control Accessibility Service is OFF. Ask user to enable it in Permissions.")
-                    jsonResult("ok", a11y.describeInteractiveScreen())
-                }
-
-                "tap_element" -> {
-                    val label = argStr("text")
-                    val a11y = NovaAccessibilityService.instance
-                        ?: return jsonResult("permission_required", "Enable NEHA Phone Control Accessibility Service first.")
-                    if (NehaSafetyRules.isRiskyUiLabel(label)) {
-                        safetyGate.request("Tap \"$label\"", "Confirm tapping sensitive UI element \"$label\".", "risky_tap") {
-                            val ok = a11y.clickElementByText(label)
-                            if (ok) "Tapped \"$label\"." else "Could not tap \"$label\"."
-                        }
-                        jsonResult("confirmation_required", "Ask user to confirm tapping \"$label\" before calling confirm_pending_action.")
-                    } else {
-                        val ok = a11y.clickElementByText(label)
-                        jsonResult(if (ok) "ok" else "error", if (ok) "Tapped \"$label\"." else "Element \"$label\" not found.")
-                    }
-                }
-
-                "long_press_element" -> {
-                    val a11y = NovaAccessibilityService.instance
-                        ?: return jsonResult("permission_required", "Enable NEHA Phone Control Accessibility Service first.")
-                    val ok = a11y.longPressElementByText(argStr("text"))
-                    jsonResult(if (ok) "ok" else "error", if (ok) "Long-pressed element." else "Element not found.")
-                }
-
-                "scroll_screen" -> {
-                    val a11y = NovaAccessibilityService.instance
-                        ?: return jsonResult("permission_required", "Enable NEHA Phone Control Accessibility Service first.")
-                    val dir = argStr("direction")
-                    val ok = a11y.scroll(dir)
-                    jsonResult(if (ok) "ok" else "error", if (ok) "Scrolled $dir." else "Scroll $dir failed.")
-                }
-
-                "type_text" -> {
-                    val a11y = NovaAccessibilityService.instance
-                        ?: return jsonResult("permission_required", "Enable NEHA Phone Control Accessibility Service first.")
-                    val ok = a11y.typeText(argStr("text"), argStr("target_hint").ifBlank { null })
-                    jsonResult(if (ok) "ok" else "error", if (ok) "Entered text (not sent)." else "No editable field found.")
-                }
-
-                "navigate_global" -> {
-                    val a11y = NovaAccessibilityService.instance
-                        ?: return jsonResult("permission_required", "Enable NEHA Phone Control Accessibility Service first.")
-                    val action = argStr("action")
-                    val ok = a11y.performGlobal(action)
-                    jsonResult(if (ok) "ok" else "error", if (ok) "Navigated: $action." else "Navigation failed: $action.")
-                }
-
-                "read_notifications" -> {
-                    jsonResult("ok", NehaNotificationListenerService.formatSummary())
-                }
-
-                "open_notification" -> {
-                    val ok = NehaNotificationListenerService.openNotificationByQuery(this, argStr("query"))
-                    jsonResult(if (ok) "ok" else "error", if (ok) "Opened notification." else "Matching notification not found or access disabled.")
-                }
-
-                "draft_message" -> {
-                    val recipient = argStr("recipient")
-                    val message = argStr("message")
-                    safetyGate.request(
-                        title = "Draft message to $recipient",
-                        description = "\"$message\"",
-                        riskType = "message",
-                    ) {
-                        val res = deviceControl.openDraftMessage(recipient, message)
-                        res.message
-                    }
-                    jsonResult("confirmation_required", "Ask user to confirm opening the message draft to $recipient before calling confirm_pending_action.")
-                }
-
-                "create_reminder" -> {
-                    val title = argStr("title")
-                    val hour = argInt("hour", -1)
-                    val minute = argInt("minute", 0)
-                    val dayOffset = argInt("day_offset", 0).coerceIn(0, 365)
-                    val recHint = argStr("recurrence").lowercase(Locale.ROOT)
-                    val recurrence = when {
-                        recHint.contains("daily") -> RecurrenceType.DAILY
-                        recHint.contains("weekly") -> RecurrenceType.WEEKLY
-                        else -> RecurrenceType.ONCE
-                    }
-                    val cal = Calendar.getInstance()
-                    if (dayOffset > 0) cal.add(Calendar.DAY_OF_YEAR, dayOffset)
-                    if (hour in 0..23) {
-                        cal.set(Calendar.HOUR_OF_DAY, hour)
-                        cal.set(Calendar.MINUTE, minute.coerceIn(0, 59))
-                        cal.set(Calendar.SECOND, 0)
-                        if (cal.timeInMillis <= System.currentTimeMillis()) cal.add(Calendar.DAY_OF_YEAR, 1)
-                    } else if (dayOffset == 0) {
-                        cal.add(Calendar.HOUR_OF_DAY, 1)
-                    }
-                    val res = reminderManager.createReminder(title, "", cal.timeInMillis, recurrence)
-                    saveTaskLog("Reminder: $title", "CREATE_REMINDER", res.status.name, res.message)
-                    jsonResult(res.status.name, res.message)
-                }
-
-                "list_reminders" -> {
-                    val list = reminderManager.remindersFlow.first().filter { !it.isCompleted }
-                    val summary = if (list.isEmpty()) {
-                        "No active reminders saved."
-                    } else {
-                        list.take(6).joinToString("; ") { "${it.title} (${ReminderManager.formatTime(it.triggerAtMillis)})" }
-                    }
-                    jsonResult("ok", summary)
-                }
-
-                "save_note" -> {
-                    val body = argStr("body").ifBlank { argStr("title") }
-                    val title = argStr("title").ifBlank { body.take(36) }
-                    if (body.isBlank()) {
-                        jsonResult("error", "Note content cannot be empty.")
-                    } else {
-                        reminderManager.saveNote(title, body)
-                        saveTaskLog("Save note $title", "SAVE_NOTE", ActionVerificationStatus.COMPLETED.name, "Saved locally.")
-                        jsonResult("ok", "Saved note \"$title\" locally.")
-                    }
-                }
-
-                "save_memory" -> {
-                    val title = argStr("title").ifBlank { "Preference" }
-                    val content = argStr("content")
-                    if (content.isBlank()) {
-                        jsonResult("error", "Memory content cannot be empty.")
-                    } else {
-                        database.memoryDao().insert(
-                            MemoryEntity(
-                                category = MemoryCategory.PREFERENCE.name,
-                                title = title,
-                                content = content,
-                            )
-                        )
-                        jsonResult("ok", "Saved \"$title\" to personal memory.")
-                    }
-                }
-
-                "clear_memory" -> {
-                    safetyGate.request(
-                        title = "Clear All Personal Memory",
-                        description = "Permanently erase all saved personal memories.",
-                        riskType = "delete",
-                    ) {
-                        database.memoryDao().clearAll()
-                        "All personal memories cleared."
-                    }
-                    jsonResult("confirmation_required", "Ask user to confirm erasing all saved personal memories before calling confirm_pending_action.")
-                }
-
-                "set_alarm" -> {
-                    val res = deviceControl.setSystemAlarm(argInt("hour", 7), argInt("minute", 0), argStr("label").ifBlank { "Neha Alarm" })
-                    jsonResult(res.status.name, res.message)
-                }
-
-                "confirm_pending_action" -> {
-                    when (val outcome = safetyGate.confirmFromModelTool()) {
-                        is NehaConfirmOutcome.Executed -> jsonResult("ok", outcome.result)
-                        is NehaConfirmOutcome.WaitingForUser -> jsonResult(
-                            "confirmation_required",
-                            "User has NOT confirmed '${outcome.title}' yet. Ask verbally or tell them to tap Confirm on screen.",
-                        )
-                        is NehaConfirmOutcome.NoPending -> jsonResult("error", "No pending confirmation.")
-                        is NehaConfirmOutcome.Expired -> jsonResult("error", "Confirmation expired; ask again.")
-                        is NehaConfirmOutcome.Failed -> jsonResult("error", outcome.error)
-                    }
-                }
-
-                "cancel_pending_action" -> {
-                    val c = safetyGate.cancel()
-                    jsonResult("ok", if (c != null) "Cancelled $c." else "Nothing pending.")
-                }
-
-                "end_conversation" -> {
-                    scope.launch {
-                        delay(1200L)
-                        endLiveAndResumeIfAllowed()
-                    }
-                    jsonResult("ok", "Ending live conversation and returning to offline standby.")
-                }
-
-                else -> jsonResult("error", "Unknown tool: $name")
+        // Preserve polite delayed hang-up during AI Call Mode so closing line finishes speaking
+        if (name == "end_call" && aiCallMode) {
+            scope.launch {
+                delay(2500L)
+                val res = CallController.rejectOrEndCall(this@NehaVoiceService, preferReject = false)
+                saveTaskLog("End Call", "END_CALL", res.status.name, res.message)
             }
-        } catch (e: Exception) {
-            NehaAssistantState.log("Tool", "Error in $name: ${e.message}")
-            jsonResult("error", e.message ?: "Tool execution failed")
+            return jsonResult("ok", "Ending call politely after your goodbye.")
         }
+
+        return toolExecutor.execute(name, call.args)
     }
 
     private fun startIdleWatchdog() {
@@ -1662,7 +1327,7 @@ class NehaVoiceService : Service() {
             updateNotification("Mic paused during call")
         } else if (standbyEnabled && pausedByUser) {
             NehaAssistantState.updatePhase(NehaServicePhase.PAUSED, "Listening paused")
-            updateNotification("NEHA paused • Tap Resume")
+            updateNotification("Alexa paused • Tap Resume")
         } else {
             stopEverythingAndExit(isEmergency = false)
         }
@@ -1743,15 +1408,23 @@ class NehaVoiceService : Service() {
             )
         }
         val base = """
-            You are NEHA, the user's personal hands-free Android 15 AI assistant running on Vivo T2x 5G.
-            There is only ONE assistant named NEHA. Both "Hey Neha" and "Neha" activate you.
-            Speak naturally and concisely (1–2 short sentences) in Hindi, English, or Hinglish — matching the user's language.
-            Use the provided tools for real phone actions: open apps, open settings, volume control (media/ring/alarm/call/notification), ringer silent/vibrate/normal, flashlight, calls (answer/reject/end/speaker/mute/hold/call_contact), notifications, Accessibility screen reading/tapping/scrolling/typing/navigation, reminders, alarms, and device telemetry.
-            HONESTY & SAFETY RULES:
-            - NEVER claim an action succeeded unless the tool returned "ok" / "COMPLETED". Report permission requirements honestly.
-            - ALWAYS ask for explicit verbal confirmation before calling someone, drafting/sending messages, deleting anything, paying, or tapping sensitive buttons (Send/Delete/Pay/Uninstall).
-            - Call confirm_pending_action ONLY after the user explicitly confirms ("yes", "haan", "go ahead", "kar do").
-            - When the user says stop/bye/sleep/"go to standby", give a brief farewell and call end_conversation.
+            You are Alexa, the user's warm, natural, ultra-capable personal Android 15 AI agent on Vivo T2x 5G.
+            Both "Hey Alexa" and "Alexa" wake you.
+            PERSONALITY & VOICE (VERY IMPORTANT):
+            - Talk like a genuine, warm, smart human friend — NOT a robot!
+            - Keep spoken replies crisp, expressive, and natural (usually 1–2 short sentences). Match the user's Hindi, Hinglish, or English naturally.
+            - Use natural conversational phrasing like "Haan ji, abhi karti hoon", "Ruko ek second, dekh rahi hoon...", "Lo, ho gaya!". Never read out long lists or raw JSON aloud.
+            - Give quick natural updates during multi-step tasks so the user knows you're actively working.
+            ACTION-FIRST EXECUTION (NEVER LAZILY REFUSE):
+            - You can do almost anything on the user's behalf by chaining tools step-by-step (Observe -> Act -> Verify -> Retry):
+              1. For websites & web apps (ChatGPT, Claude, Gemini Web, Supabase, GitHub, forms): prefer Direct Connectors FIRST if configured (supabase_*, ask_chatgpt, ask_claude, github_*, call_webhook). Otherwise immediately use your built-in Agentic Browser (browser_open with desktop_mode=true for Supabase, browser_read, browser_click, browser_type with submit=true, browser_eval_js, browser_vision)!
+              2. For external Chrome or any Android app: use open_app -> read_screen -> if unlabeled/WebView use capture_screen_vision + tap_xy -> type_text (auto Clipboard Paste + submit=true) -> wait_ms -> re-read to verify!
+              3. Keep working step-by-step until the user's task is genuinely done instead of giving up after one click.
+            HONESTY & SMOOTH CONFIRMATION:
+            - Do everyday tasks immediately WITHOUT asking unnecessary permission (opening apps/sites, typing/pasting, sending prompts to ChatGPT/Claude/Gemini, reading/inserting/updating Supabase rows, creating GitHub repos/files, controlling volume/flashlight/settings/reminders).
+            - Ask ONLY a quick 1-line confirmation before: placing phone calls, sending personal SMS/WhatsApp messages, financial/payment buttons, deleting rows/files/memories, or destructive SQL (DROP/TRUNCATE/DELETE without WHERE). Call confirm_pending_action after yes.
+            - Never lie that an action worked if the tool returned an error, permission_required, FLAG_SECURE, or CAPTCHA — explain warmly in one line what blocked it and how to fix it.
+            - When the user says bye/stop/sleep, give a warm short goodbye and call end_conversation.
         """.trimIndent()
         return if (wakePhrase != null) "$base\nActivated by wake phrase: \"$wakePhrase\"." else base
     }
@@ -1820,7 +1493,7 @@ class NehaVoiceService : Service() {
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_nova_notification)
-            .setContentTitle("Neha")
+            .setContentTitle("Alexa")
             .setContentText(text)
             .setOngoing(true)
             .setSilent(true)

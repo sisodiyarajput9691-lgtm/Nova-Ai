@@ -140,7 +140,7 @@ private fun NehaDialerScreen(
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                text = "NEHA PHONE",
+                text = "Alexa PHONE",
                 style = MaterialTheme.typography.labelLarge,
                 color = ElectricCyan,
             )
@@ -179,7 +179,7 @@ private fun NehaDialerScreen(
                     Text("Call", fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) {
-                    Text("Back to Neha")
+                    Text("Back to Alexa")
                 }
             }
         } else {
@@ -236,7 +236,7 @@ private fun NehaDialerScreen(
                                 color = if (aiCallActive) NeuralIndigo else SignalAmber,
                             )
                             Text(
-                                text = "Keep Speakerphone ON & Mic Unmuted! Uses speakerphone + ${if (aiCallActive) "boosted voice" else "permitted mic audio"}. Android 15 non-root blocks direct cellular line injection, so Vivo echo cancellation may soften Neha's voice to the caller.",
+                                text = "Keep Speakerphone ON & Mic Unmuted! Uses speakerphone + ${if (aiCallActive) "boosted voice" else "permitted mic audio"}. Android 15 non-root blocks direct cellular line injection, so Vivo echo cancellation may soften Alexa's voice to the caller.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

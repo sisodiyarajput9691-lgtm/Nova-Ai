@@ -229,9 +229,9 @@ class WakeWordEngine(private val context: Context) {
                     if (now - lastTriggerMs >= COOLDOWN_MS) {
                         lastTriggerMs = now
                         val tag = result.keyword.trim()
-                        val display = if (tag.equals("HEY_NEHA", ignoreCase = true)) "Hey Neha" else "Neha"
+                        val display = if (tag.equals("HEY_ALEXA", ignoreCase = true) || tag.equals("HEY_NEHA", ignoreCase = true)) "Hey Alexa" else "Alexa"
                         Log.i(
-                            "Neha/WakeWord",
+                            "Alexa/WakeWord",
                             "DETECTED wake phrase: $display (tag=$tag, tokens=${result.tokens.joinToString(" ")})"
                         )
                         return WakeDetection(rawTag = tag, displayPhrase = display)
@@ -284,9 +284,9 @@ class WakeWordEngine(private val context: Context) {
                     val parts = line.split("|", limit = 2)
                     val tokens = parts[0].trim()
                     val tag = parts[1].trim()
-                    val isHeyNeha = tag.equals("@HEY_NEHA", ignoreCase = true)
-                    val threshold = if (isHeyNeha) heyNehaThreshold else nehaThreshold
-                    val boost = if (isHeyNeha) boostScore else (boostScore - 0.25f).coerceAtLeast(1.0f)
+                    val isHey = tag.equals("@HEY_ALEXA", ignoreCase = true) || tag.equals("@HEY_NEHA", ignoreCase = true)
+                    val threshold = if (isHey) heyNehaThreshold else nehaThreshold
+                    val boost = if (isHey) boostScore else (boostScore - 0.25f).coerceAtLeast(1.0f)
                     String.format(Locale.US, "%s :%.2f #%.2f %s", tokens, boost, threshold, tag)
                 }
         }

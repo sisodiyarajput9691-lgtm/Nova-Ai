@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Neha"
+rootProject.name = "Alexa"
 
 include(":app")

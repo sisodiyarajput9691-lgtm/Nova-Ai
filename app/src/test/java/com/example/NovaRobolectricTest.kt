@@ -45,7 +45,7 @@ class NovaRobolectricTest {
 
     @Test
     fun `app branding and permission snapshot load accurately`() {
-        assertEquals("Neha", context.getString(R.string.app_name))
+        assertEquals("Alexa", context.getString(R.string.app_name))
         val permissions = PermissionManager(context).getSnapshot()
         assertFalse(permissions.accessibilityEnabled)
     }

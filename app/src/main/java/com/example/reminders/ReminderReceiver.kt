@@ -37,7 +37,7 @@ class ReminderReceiver : BroadcastReceiver() {
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_nova_notification)
             .setContentTitle(title)
-            .setContentText(notes.ifBlank { "Scheduled reminder from Neha" })
+            .setContentText(notes.ifBlank { "Scheduled reminder from Alexa" })
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pendingOpen)

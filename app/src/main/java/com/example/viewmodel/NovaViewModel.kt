@@ -5,6 +5,15 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.agent.AlexaAgentRunner
+import com.example.agent.AlexaToolExecutor
+import com.example.connectors.ExternalAiConnector
+import com.example.connectors.GitHubConnector
+import com.example.connectors.SupabaseConnector
+import com.example.connectors.UniversalHttpConnector
+import com.example.data.local.ConnectorKeyPreviews
+import com.example.data.local.VaultSecretKey
+import com.example.neha.NehaSafetyGate
 import com.example.ai.AIEngine
 import com.example.ai.DirectGeminiAIEngine
 import com.example.ai.GeminiApiException
@@ -156,6 +165,27 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _apiKeyPreview = MutableStateFlow(SecureKeyStore.maskKey(secureKeyStore.getApiKey()))
     val apiKeyPreview: StateFlow<String> = _apiKeyPreview.asStateFlow()
+
+    private val _connectorPreviews = MutableStateFlow(secureKeyStore.getAllPreviews())
+    val connectorPreviews: StateFlow<ConnectorKeyPreviews> = _connectorPreviews.asStateFlow()
+
+    private val _connectorStatusMap = MutableStateFlow<Map<String, String>>(emptyMap())
+    val connectorStatusMap: StateFlow<Map<String, String>> = _connectorStatusMap.asStateFlow()
+
+    private val chatSafetyGate = NehaSafetyGate()
+    private val alexaToolExecutor by lazy {
+        AlexaToolExecutor(
+            context = application,
+            safetyGate = chatSafetyGate,
+            database = database,
+            keyStore = secureKeyStore,
+            deviceControl = deviceControlManager,
+            volumeControl = volumeControlManager,
+            reminderManager = reminderManager,
+            preferredModelProvider = { preferences.value.customRestModel.ifBlank { preferences.value.aiModelTier.modelId } },
+            availableModelsProvider = { _availableGeminiModels.value },
+        )
+    }
 
     private val _telemetry = MutableStateFlow(deviceControlManager.getDeviceTelemetry())
     val telemetry: StateFlow<DeviceTelemetry> = _telemetry.asStateFlow()
@@ -313,6 +343,35 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { storageManager.setCustomRestModel(modelName) }
     }
 
+    fun saveConnectorSecret(slot: VaultSecretKey, value: String) {
+        secureKeyStore.saveSecret(slot, value)
+        _connectorPreviews.value = secureKeyStore.getAllPreviews()
+        _toastMessage.value = "Saved ${slot.label} (encrypted)."
+    }
+
+    fun clearConnectorSecret(slot: VaultSecretKey) {
+        secureKeyStore.clearSecret(slot)
+        _connectorPreviews.value = secureKeyStore.getAllPreviews()
+        _toastMessage.value = "Cleared ${slot.label}."
+    }
+
+    fun testConnector(service: String) {
+        _connectorStatusMap.value = _connectorStatusMap.value + (service to "Testing…")
+        viewModelScope.launch {
+            val res = when (service) {
+                "supabase" -> SupabaseConnector.testConnection(secureKeyStore)
+                "openai" -> ExternalAiConnector.testOpenAI(secureKeyStore)
+                "claude" -> ExternalAiConnector.testClaude(secureKeyStore)
+                "github" -> GitHubConnector.testConnection(secureKeyStore)
+                "webhook" -> UniversalHttpConnector.callWebhook(secureKeyStore, "ping", "{\"test\":true}")
+                else -> return@launch
+            }
+            val prefix = if (res.ok) "✓ " else "✗ "
+            _connectorStatusMap.value = _connectorStatusMap.value + (service to "$prefix${res.summary}")
+            _toastMessage.value = res.summary
+        }
+    }
+
     fun loadInstalledApps() {
         viewModelScope.launch {
             val apps = withContext(Dispatchers.IO) {
@@ -377,7 +436,7 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
             if (speakReply) {
                 voiceConversationManager.markProcessing(trimmed)
             }
-            _aiBusyStatus.value = if (online) "NEHA Brain reasoning..." else "Offline router analyzing..."
+            _aiBusyStatus.value = if (online) "Alexa reasoning..." else "Offline router analyzing..."
 
             chatDao.insert(
                 ChatMessageEntity(
@@ -386,6 +445,55 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
                     detectedLanguage = detectedLang.displayLabel
                 )
             )
+
+            // v5.0 Autonomous Multi-Step Agent Loop for Chrome / Supabase / ChatGPT / Claude / GitHub / Browser tasks
+            if (online && secureKeyStore.hasApiKey() && AlexaAgentRunner.shouldUseAutonomousLoop(trimmed)) {
+                try {
+                    val activeModel = prefs.customRestModel.ifBlank { prefs.aiModelTier.modelId }
+                    val systemPrompt = """
+                        You are Alexa, a warm, natural, ultra-capable personal Android 15 AI agent.
+                        Speak naturally in the user's language (Hindi, Hinglish, or English) — short, friendly, human tone.
+                        Use your tools step-by-step (Observe -> Act -> Verify -> Retry) until the user's task is actually done:
+                        - For Supabase, ChatGPT, Claude, GitHub, or webhooks: use direct connector tools FIRST if configured, else immediately use Agentic Browser (browser_open with desktop_mode=true for Supabase, browser_read, browser_click, browser_type with submit=true, browser_eval_js, browser_vision).
+                        - For external Chrome or any Android app: open_app -> read_screen -> capture_screen_vision + tap_xy -> type_text (auto paste + submit=true) -> wait_ms -> verify.
+                        - Never lazily refuse doable tasks. Ask 1-line confirmation ONLY before deletes, destructive SQL, calls, personal messages, or payments.
+                        - Never claim success unless the tool returned ok. Report FLAG_SECURE/CAPTCHA/missing logins honestly.
+                    """.trimIndent()
+                    val runResult = AlexaAgentRunner.run(
+                        apiKey = secureKeyStore.getApiKey(),
+                        preferredModel = activeModel,
+                        availableModels = _availableGeminiModels.value,
+                        systemInstruction = systemPrompt,
+                        userPrompt = trimmed,
+                        executor = alexaToolExecutor,
+                        onProgress = { msg -> _aiBusyStatus.value = msg },
+                    )
+                    chatDao.insert(
+                        ChatMessageEntity(
+                            role = "assistant",
+                            content = runResult.finalReply,
+                            detectedLanguage = detectedLang.displayLabel,
+                            actionSummary = if (runResult.stepsExecuted.isNotEmpty()) {
+                                "Agent (${runResult.stepsExecuted.size} steps): ${runResult.stepsExecuted.distinct().take(4).joinToString(" → ")}"
+                            } else runResult.modelUsed,
+                            verificationStatus = ActionVerificationStatus.COMPLETED.name,
+                        )
+                    )
+                    if (speakReply) {
+                        voiceConversationManager.speakResponse(
+                            replyText = runResult.finalReply,
+                            detectedLanguage = detectedLang,
+                            autoContinueAfterSpeaking = !chatSafetyGate.hasPending(),
+                        )
+                    }
+                    _aiBusyStatus.value = null
+                    return@launch
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Agent loop fell back to standard brain: ${e.message}")
+                }
+            }
 
             try {
                 val history = chatDao.getRecent(14).reversed()
@@ -941,11 +1049,38 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun confirmNehaPendingAction() {
-        NehaVoiceService.sendAction(getApplication(), NehaVoiceService.ACTION_CONFIRM_PENDING)
+        if (chatSafetyGate.hasPending()) {
+            viewModelScope.launch {
+                when (val outcome = chatSafetyGate.confirmFromUserTap()) {
+                    is com.example.neha.NehaConfirmOutcome.Executed -> {
+                        chatDao.insert(
+                            ChatMessageEntity(
+                                role = "assistant",
+                                content = "Done: ${outcome.title}\n${outcome.result}",
+                                actionSummary = "Confirmed Action",
+                                verificationStatus = ActionVerificationStatus.COMPLETED.name,
+                            )
+                        )
+                        _toastMessage.value = "Done: ${outcome.title}"
+                    }
+                    is com.example.neha.NehaConfirmOutcome.Failed -> {
+                        _toastMessage.value = outcome.error
+                    }
+                    else -> Unit
+                }
+            }
+        } else {
+            NehaVoiceService.sendAction(getApplication(), NehaVoiceService.ACTION_CONFIRM_PENDING)
+        }
     }
 
     fun cancelNehaPendingAction() {
-        NehaVoiceService.sendAction(getApplication(), NehaVoiceService.ACTION_CANCEL_PENDING)
+        if (chatSafetyGate.hasPending()) {
+            val title = chatSafetyGate.cancel()
+            _toastMessage.value = "Cancelled ${title ?: "action"}."
+        } else {
+            NehaVoiceService.sendAction(getApplication(), NehaVoiceService.ACTION_CANCEL_PENDING)
+        }
     }
 
     fun toggleAiCallConversation() {

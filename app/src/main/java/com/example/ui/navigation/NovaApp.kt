@@ -47,6 +47,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.ui.components.SensitiveActionConfirmationDialog
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.outlined.Language
+import com.example.browser.AgentBrowserController
+import com.example.ui.screens.AgentBrowserScreen
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.MemoryScreen
@@ -69,6 +73,7 @@ object NovaRoutes {
     const val CHAT = "chat"
     const val VOICE = "voice"
     const val TASKS = "tasks"
+    const val BROWSER = "browser"
     const val REMINDERS = "reminders"
     const val MEMORY = "memory"
     const val SETTINGS = "settings"
@@ -101,6 +106,9 @@ fun NovaApp(viewModel: NovaViewModel) {
     val geminiStatus by viewModel.geminiStatus.collectAsStateWithLifecycle()
     val apiKeyPreview by viewModel.apiKeyPreview.collectAsStateWithLifecycle()
     val availableGeminiModels by viewModel.availableGeminiModels.collectAsStateWithLifecycle()
+    val connectorPreviews by viewModel.connectorPreviews.collectAsStateWithLifecycle()
+    val connectorStatusMap by viewModel.connectorStatusMap.collectAsStateWithLifecycle()
+    val openBrowserRequestSeq by AgentBrowserController.openBrowserRequestSeq.collectAsStateWithLifecycle()
     val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
     val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
     val activePlan by viewModel.activeTaskPlan.collectAsStateWithLifecycle()
@@ -144,6 +152,22 @@ fun NovaApp(viewModel: NovaViewModel) {
         }
     }
 
+    LaunchedEffect(openBrowserRequestSeq, preferencesLoaded, currentRoute) {
+        if (
+            openBrowserRequestSeq > 0 &&
+            preferencesLoaded &&
+            currentRoute != null &&
+            currentRoute != NovaRoutes.SPLASH &&
+            currentRoute != NovaRoutes.ONBOARDING &&
+            currentRoute != NovaRoutes.PERMISSIONS
+        ) {
+            AgentBrowserController.consumeOpenRequest()
+            navController.navigate(NovaRoutes.BROWSER) {
+                launchSingleTop = true
+            }
+        }
+    }
+
     val primaryNavItems = listOf(
         NavDestinationItem(NovaRoutes.DASHBOARD, "Home", Icons.Default.Dashboard, Icons.Outlined.Dashboard),
         NavDestinationItem(NovaRoutes.CHAT, "Chat", Icons.AutoMirrored.Filled.Chat, Icons.AutoMirrored.Outlined.Chat),
@@ -153,6 +177,7 @@ fun NovaApp(viewModel: NovaViewModel) {
     )
 
     val railExtraItems = listOf(
+        NavDestinationItem(NovaRoutes.BROWSER, "Browser", Icons.Default.Language, Icons.Outlined.Language),
         NavDestinationItem(NovaRoutes.MEMORY, "Memory", Icons.Default.Psychology, Icons.Outlined.Psychology),
         NavDestinationItem(NovaRoutes.SETTINGS, "Settings", Icons.Default.Settings, Icons.Outlined.Settings)
     )
@@ -301,6 +326,7 @@ fun NovaApp(viewModel: NovaViewModel) {
                             onOpenTasks = { navigateTopLevel(NovaRoutes.TASKS) },
                             onOpenReminders = { navigateTopLevel(NovaRoutes.REMINDERS) },
                             onOpenMemory = { navController.navigate(NovaRoutes.MEMORY) },
+                            onOpenBrowser = { navController.navigate(NovaRoutes.BROWSER) },
                             onOpenSettings = { navController.navigate(NovaRoutes.SETTINGS) },
                             onQuickCommand = { cmd -> viewModel.submitCommand(cmd, speakReply = false) }
                         )
@@ -317,6 +343,7 @@ fun NovaApp(viewModel: NovaViewModel) {
                             onSendMessage = { text -> viewModel.submitCommand(text, speakReply = false) },
                             onAttachScreenshot = { uri, q -> viewModel.analyzeScreenshot(uri, q) },
                             onOpenVoiceMode = { navigateTopLevel(NovaRoutes.VOICE) },
+                            onOpenBrowser = { navController.navigate(NovaRoutes.BROWSER) },
                             onApproveSuggestedMemory = viewModel::approveSuggestedMemory,
                             onDismissSuggestedMemory = viewModel::dismissSuggestedMemory,
                             onDismissError = viewModel::clearErrorBanner,
@@ -375,6 +402,13 @@ fun NovaApp(viewModel: NovaViewModel) {
                         )
                     }
 
+                    composable(NovaRoutes.BROWSER) {
+                        AgentBrowserScreen(
+                            onOpenVoice = { navigateTopLevel(NovaRoutes.VOICE) },
+                            onNavigateBack = { navController.popBackStack() },
+                        )
+                    }
+
                     composable(NovaRoutes.REMINDERS) {
                         RemindersNotesScreen(
                             reminders = reminders,
@@ -411,6 +445,11 @@ fun NovaApp(viewModel: NovaViewModel) {
                             geminiStatus = geminiStatus,
                             apiKeyPreview = apiKeyPreview,
                             availableGeminiModels = availableGeminiModels,
+                            connectorPreviews = connectorPreviews,
+                            connectorStatusMap = connectorStatusMap,
+                            onSaveConnectorSecret = viewModel::saveConnectorSecret,
+                            onClearConnectorSecret = viewModel::clearConnectorSecret,
+                            onTestConnector = viewModel::testConnector,
                             availableVoices = availableVoices,
                             onSaveApiKey = viewModel::saveAndTestGeminiApiKey,
                             onClearApiKey = viewModel::clearGeminiApiKey,
@@ -455,5 +494,25 @@ fun NovaApp(viewModel: NovaViewModel) {
             onConfirm = viewModel::confirmSensitiveAction,
             onCancel = viewModel::cancelSensitiveAction
         )
+    }
+
+    if (currentRoute != NovaRoutes.VOICE) {
+        nehaRuntimeState.pendingConfirmation?.let { pending ->
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = viewModel::cancelNehaPendingAction,
+                title = { Text(pending.title) },
+                text = { Text(pending.description) },
+                confirmButton = {
+                    androidx.compose.material3.Button(onClick = viewModel::confirmNehaPendingAction) {
+                        Text("Confirm")
+                    }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = viewModel::cancelNehaPendingAction) {
+                        Text("Cancel")
+                    }
+                },
+            )
+        }
     }
 }

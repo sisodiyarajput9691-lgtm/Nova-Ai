@@ -424,6 +424,73 @@ object GeminiRestClient {
         return (if (answerSb.isNotEmpty()) answerSb else fallbackSb).toString().trim()
     }
 
+    /**
+     * Sends a multi-turn REST generateContent call with optional function declarations
+     * (used by AlexaAgentRunner for autonomous Observe → Plan → Act → Verify loops).
+     */
+    suspend fun generateRawWithFallback(
+        apiKey: String,
+        preferredModel: String,
+        availableModels: List<String>,
+        contents: JSONArray,
+        systemInstruction: String? = null,
+        tools: JSONArray? = null,
+        maxOutputTokens: Int = 2048,
+    ): Pair<JSONObject, String> = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) {
+            throw GeminiApiException(GeminiErrorKind.MISSING_KEY, message = "Enter your Gemini API key in Settings first.")
+        }
+        val candidates = buildCandidateOrder(preferredModel, availableModels, maxCandidates = 5)
+        var lastError: GeminiApiException? = null
+        for ((idx, model) in candidates.withIndex()) {
+            val retries = if (idx == 0) 1 else 0
+            for (attempt in 0..retries) {
+                val payload = JSONObject().apply {
+                    if (!systemInstruction.isNullOrBlank()) {
+                        put(
+                            "system_instruction",
+                            JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
+                        )
+                    }
+                    put("contents", contents)
+                    if (tools != null && tools.length() > 0) put("tools", tools)
+                    put("generationConfig", JSONObject().put("maxOutputTokens", maxOutputTokens))
+                }
+                val req = Request.Builder()
+                    .url("$BASE_URL/models/$model:generateContent")
+                    .header("x-goog-api-key", cleanKey)
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                try {
+                    httpClient.newCall(req).execute().use { resp ->
+                        val body = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) {
+                            throw classifyHttpError(resp.code, body, model)
+                        }
+                        return@withContext JSONObject(body) to model
+                    }
+                } catch (e: GeminiApiException) {
+                    lastError = e
+                    if (e.kind == GeminiErrorKind.INVALID_KEY || e.kind == GeminiErrorKind.NETWORK_ERROR) throw e
+                    if (e.isTransient && attempt < retries) {
+                        delay(900L)
+                        continue
+                    }
+                    if (e.isTransient || e.kind == GeminiErrorKind.MODEL_NOT_FOUND) break
+                    throw e
+                } catch (e: IOException) {
+                    throw GeminiApiException(
+                        GeminiErrorKind.NETWORK_ERROR,
+                        modelName = model,
+                        message = "Network error reaching Gemini API: ${e.message ?: "connection failed"}."
+                    )
+                }
+            }
+        }
+        throw lastError ?: GeminiApiException(GeminiErrorKind.SERVER_ERROR, message = "All Gemini models are busy. Please retry.")
+    }
+
     internal fun classifyHttpError(httpCode: Int, rawBody: String, modelName: String = ""): GeminiApiException {
         val apiMsg = runCatching {
             JSONObject(rawBody).optJSONObject("error")?.optString("message").orEmpty()

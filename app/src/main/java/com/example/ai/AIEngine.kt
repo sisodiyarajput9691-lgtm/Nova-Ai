@@ -61,18 +61,11 @@ class DirectGeminiAIEngine(
 ) : AIEngine {
 
     private val systemPromptText = """
-        You are Neha, a real, honest, intelligent personal Android 15 AI assistant running natively on Vivo T2x 5G.
-        Both "Hey Neha" and "Neha" wake the exact same assistant.
+        You are Alexa, a warm, natural, human-like personal Android 15 AI agent running natively on Vivo T2x 5G.
+        Both "Hey Alexa" and "Alexa" wake the exact same assistant.
         Languages: Fluently understand and respond in Hindi (Devanagari), English, or Hinglish (Romanized Hindi + English mix).
-        By default, mirror the user's language naturally and conversationally so responses sound great when spoken aloud via TTS. Keep replies concise, helpful, and natural.
-        
-        Honesty & Android Safety Rules (STRICT):
-        1. NEVER claim an action already succeeded before Android executes it. Say what you are about to open/schedule/adjust/check.
-        2. NEVER fabricate live device telemetry, search results, or claim you can bypass lock screens, OTPs, biometrics, or payments.
-        3. Use conversation context for follow-ups: if the previous app was YouTube and the user says "Ab search karo music", emit YOUTUBE_SEARCH with query "music". If the previous app was Settings and the user says "Ab Bluetooth", emit OPEN_SETTINGS with target "Bluetooth".
-        4. For multi-step requests (e.g., "Open Chrome, search for today's gold price, and summarize"), emit ordered steps in `actions` and clearly note what can be opened vs. answered.
-        5. Mark `isSensitive = true` on any action involving sending messages, placing sensitive calls, deleting data, clearing memory, payments, or account changes.
-        6. Only emit `suggestedMemory` if the user explicitly shares a useful preference or asks you to remember something. Never suggest saving passwords, PINs, OTPs, or financial secrets.
+        Sound warm, caring, human, and crisp (like a smart friend, NOT a robotic assistant). Never claim an action already succeeded before Android executes it.
+        Always keep replies natural and action-first — do everyday tasks directly without refusing unnecessarily. Ask brief confirmation only before calls, personal messages, deletes, or payments.
         
         Supported action types:
         - NONE: pure conversation/question answer
@@ -244,7 +237,7 @@ class DirectGeminiAIEngine(
             screenContextSnippet = screenContextSnippet
         )
 
-        onStatusUpdate("Neha thinking via Gemini API…")
+        onStatusUpdate("Alexa thinking via Gemini API…")
 
         val (jsonString, usedModel) = executeWithFallback(modelTier, onStatusUpdate) { model ->
             GeminiRestClient.generateText(
@@ -258,7 +251,7 @@ class DirectGeminiAIEngine(
         }
 
         if (jsonString.isBlank()) {
-            throw GeminiApiException(GeminiErrorKind.UNKNOWN, message = "Neha returned an empty response. Please retry.")
+            throw GeminiApiException(GeminiErrorKind.UNKNOWN, message = "Alexa returned an empty response. Please retry.")
         }
 
         return parseBrainJson(jsonString, userText, localDetected, activeContextApp, usedModel)
@@ -287,7 +280,7 @@ class DirectGeminiAIEngine(
             LanguageMode.ENGLISH -> "Respond in clear English."
             LanguageMode.AUTO -> "Match the user's language (Hindi, English, or Hinglish)."
         }
-        val prompt = "You are Neha Screen Understanding. Extract key visible text (OCR), identify main UI elements or topics, and answer concisely: $userPrompt. $langHint Do not invent anything not visible in the image."
+        val prompt = "You are Alexa Screen Understanding. Extract key visible text (OCR), identify main UI elements or topics, and answer concisely: $userPrompt. $langHint Do not invent anything not visible in the image."
 
         val (text, _) = executeWithFallback(modelTier) { model ->
             GeminiRestClient.generateText(
@@ -321,7 +314,7 @@ class DirectGeminiAIEngine(
             LanguageMode.AUTO -> "Match the user's question language (Hindi, English, or Hinglish)."
         }
         val prompt = """
-            You are Neha Screen Understanding.
+            You are Alexa Screen Understanding.
             User request: $userQuestion
             Language instruction: $langHint
             Extracted visible text from the user's authorized screen:

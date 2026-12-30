@@ -255,6 +255,54 @@ class NehaCoreUnitTest {
     }
 
     @Test
+    fun `alexa v5 wake prefix, connectors, browser urls, agent router, and tools work accurately`() {
+        // Dual Alexa wake phrase formatting
+        val alexaTemplate = """
+            ▁HE Y ▁A LEX A|@HEY_ALEXA
+            ▁A LEX A|@ALEXA
+        """.trimIndent()
+        val formatted = WakeWordEngine.formatKeywordsTemplate(alexaTemplate, 0.18f, 0.26f, 2.30f)
+        assertTrue(formatted.contains(":2.30 #0.18 @HEY_ALEXA"))
+        assertTrue(formatted.contains(":2.05 #0.26 @ALEXA"))
+
+        // Strip Alexa wake prefixes
+        assertEquals("Supabase table edit karo", TaskPlanner.stripWakePrefix("Hey Alexa, Supabase table edit karo"))
+        assertEquals("ChatGPT kholo", TaskPlanner.stripWakePrefix("Alexa, ChatGPT kholo"))
+
+        // Supabase ref extraction & destructive SQL guard
+        assertEquals("abcdefg123", com.example.connectors.SupabaseConnector.extractProjectRef("https://abcdefg123.supabase.co"))
+        assertTrue(com.example.connectors.SupabaseConnector.isDestructiveSql("DROP TABLE users;"))
+        assertTrue(com.example.connectors.SupabaseConnector.isDestructiveSql("DELETE FROM orders;"))
+        assertFalse(com.example.connectors.SupabaseConnector.isDestructiveSql("DELETE FROM orders WHERE id = 5;"))
+        assertFalse(com.example.connectors.SupabaseConnector.isDestructiveSql("SELECT * FROM users LIMIT 10;"))
+
+        // Agent browser shortcut normalization
+        assertEquals("https://supabase.com/dashboard/projects", com.example.browser.AgentBrowserController.normalizeUrl("supabase"))
+        assertEquals("https://chatgpt.com", com.example.browser.AgentBrowserController.normalizeUrl("chatgpt"))
+        assertEquals("https://claude.ai", com.example.browser.AgentBrowserController.normalizeUrl("claude"))
+
+        // Autonomous loop detection
+        assertTrue(com.example.agent.AlexaAgentRunner.shouldUseAutonomousLoop("Chrome mein jaake Supabase table edit karo"))
+        assertTrue(com.example.agent.AlexaAgentRunner.shouldUseAutonomousLoop("ChatGPT se prompt puchho"))
+        assertFalse(com.example.agent.AlexaAgentRunner.shouldUseAutonomousLoop("Good morning"))
+
+        // Verify v5.0 tool catalog covers Browser, Vision, Supabase, AI connectors, GitHub, Webhooks
+        val tools = GeminiProtocol.buildToolDeclarations(includeLiveOnly = false)
+        val names = (0 until tools.length()).map { tools.getJSONObject(it).getString("name") }.toSet()
+        listOf(
+            "browser_open", "browser_read", "browser_click", "browser_type", "browser_eval_js", "browser_vision",
+            "capture_screen_vision", "tap_xy", "swipe_xy", "press_enter", "copy_clipboard",
+            "supabase_list_tables", "supabase_select", "supabase_insert", "supabase_update", "supabase_delete", "supabase_sql",
+            "ask_chatgpt", "ask_claude",
+            "github_list_repos", "github_create_repo", "github_read_file", "github_upsert_file", "github_create_issue",
+            "call_webhook"
+        ).forEach { expected ->
+            assertTrue("Missing v5.0 tool: $expected", expected in names)
+        }
+        assertFalse(names.contains("end_conversation"))
+    }
+
+    @Test
     fun `kws crash circuit breaker trips after repeated disconnects and resets after window`() {
         var nowMs = 1_000L
         val breaker = KwsCrashCircuitBreaker(maxDisconnects = 2, windowMs = 10_000L, clockMs = { nowMs })

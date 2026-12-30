@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BatteryStd
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
@@ -117,6 +118,7 @@ fun DashboardScreen(
     onOpenTasks: () -> Unit,
     onOpenReminders: () -> Unit,
     onOpenMemory: () -> Unit,
+    onOpenBrowser: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onQuickCommand: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -171,7 +173,7 @@ fun DashboardScreen(
             ) {
                 Column {
                     Text(
-                        text = "Neha",
+                        text = "Alexa",
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
@@ -189,6 +191,16 @@ fun DashboardScreen(
                         isOnline = telemetry.isOnline,
                         label = if (telemetry.networkStatus.contains("Wi-Fi")) "Wi-Fi" else "Net"
                     )
+                    IconButton(
+                        onClick = onOpenBrowser,
+                        modifier = Modifier.testTag("dashboard_browser_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Language,
+                            contentDescription = "Open Agent Browser",
+                            tint = ElectricCyan
+                        )
+                    }
                     IconButton(
                         onClick = onOpenSettings,
                         modifier = Modifier.testTag("dashboard_settings_button")
@@ -246,11 +258,11 @@ fun DashboardScreen(
                     )
                     Text(
                         text = when (nehaState.phase) {
-                            NehaServicePhase.OFFLINE_LISTENING -> "Wake Word Active (\"Hey Neha\" / \"Neha\")"
+                            NehaServicePhase.OFFLINE_LISTENING -> "Wake Word Active (\"Hey Alexa\" / \"Neha\")"
                             NehaServicePhase.INITIALIZING_KWS -> "Loading offline wake word…"
                             NehaServicePhase.CONNECTING_LIVE -> "Connecting to Gemini Live…"
                             NehaServicePhase.GEMINI_CONNECTED -> "Gemini Live Listening…"
-                            NehaServicePhase.SPEAKING -> "Neha is speaking…"
+                            NehaServicePhase.SPEAKING -> "Alexa is speaking…"
                             NehaServicePhase.PROCESSING -> "Running command…"
                             NehaServicePhase.PAUSED -> "Wake Word Paused"
                             NehaServicePhase.ATTENTION_REQUIRED -> "Attention needed — tap Voice"
@@ -258,8 +270,8 @@ fun DashboardScreen(
                             NehaServicePhase.AI_CALL_ACTIVE -> "AI Call Mode Active"
                             else -> when (voiceState.phase) {
                                 VoicePhase.LISTENING -> "Listening in Hindi / English / Hinglish..."
-                                VoicePhase.PROCESSING -> "Neha Brain planning..."
-                                VoicePhase.SPEAKING -> "Neha is speaking..."
+                                VoicePhase.PROCESSING -> "Alexa Brain planning..."
+                                VoicePhase.SPEAKING -> "Alexa is speaking..."
                                 else -> "Standby Off — Tap Start Wake Word"
                             }
                         },
@@ -273,7 +285,7 @@ fun DashboardScreen(
                         }
                     )
                     Text(
-                        text = "Say \"Hey Neha\" or \"Neha\" • e.g. \"Neha, YouTube kholo\"",
+                        text = "Say \"Hey Alexa\" or \"Neha\" • e.g. \"Neha, YouTube kholo\"",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -338,7 +350,7 @@ fun DashboardScreen(
                     onValueChange = { quickInput = it },
                     placeholder = {
                         Text(
-                            text = "Ask NEHA in Hindi, English, or Hinglish...",
+                            text = "Ask Alexa in Hindi, English, or Hinglish...",
                             style = MaterialTheme.typography.bodyMedium
                         )
                     },

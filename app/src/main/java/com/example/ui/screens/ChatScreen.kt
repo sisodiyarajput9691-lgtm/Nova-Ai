@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Psychology
@@ -84,6 +85,7 @@ fun ChatScreen(
     onSendMessage: (String) -> Unit,
     onAttachScreenshot: (Uri, String) -> Unit,
     onOpenVoiceMode: () -> Unit,
+    onOpenBrowser: () -> Unit = {},
     onApproveSuggestedMemory: () -> Unit,
     onDismissSuggestedMemory: () -> Unit,
     onDismissError: () -> Unit,
@@ -125,7 +127,7 @@ fun ChatScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Neha Chat",
+                    text = "Alexa Chat",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -145,6 +147,16 @@ fun ChatScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 ConnectionBadge(isOnline = isOnline, label = "Gemini")
+                IconButton(
+                    onClick = onOpenBrowser,
+                    modifier = Modifier.testTag("chat_browser_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Language,
+                        contentDescription = "Open Agent Browser",
+                        tint = ElectricCyan
+                    )
+                }
                 IconButton(
                     onClick = onClearChat,
                     modifier = Modifier.testTag("clear_chat_button")
@@ -307,7 +319,7 @@ fun ChatScreen(
                     onValueChange = { inputText = it },
                     placeholder = {
                         Text(
-                            text = "Message NEHA...",
+                            text = "Message Alexa...",
                             style = MaterialTheme.typography.bodyMedium
                         )
                     },
@@ -408,7 +420,7 @@ private fun ChatBubbleItem(message: ChatMessageEntity) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = if (isUser) "You" else "Neha",
+                        text = if (isUser) "You" else "Alexa",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = if (isUser) ElectricCyan else NeuralIndigo
@@ -448,7 +460,7 @@ private fun ChatBubbleItem(message: ChatMessageEntity) {
 private fun EmptyChatWelcome(onSampleClick: (String) -> Unit) {
     val samples = listOf(
         "Neha, YouTube kholo",
-        "Hey Neha, volume 50 percent kar do",
+        "Hey Alexa, volume 50 percent kar do",
         "Kal subah 8 baje mujhe yaad dilana ki kaam par jana hai",
         "Open settings and check Wi-Fi",
         "Battery aur storage status batao"

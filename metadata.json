@@ -1,6 +1,6 @@
 {
-  "name": "Neha",
-  "description": "Personal Android voice assistant with Hindi, English, and Hinglish two-way voice conversation, dual offline wake word, direct Google Gemini API key integration, verified Android device control, Telecom calling, screen understanding, and private on-device memory and reminders.",
+  "name": "Alexa",
+  "description": "Ultimate personal Android 15 AI agent with warm human-like Hindi, English, and Hinglish voice, dual offline wake word (Hey Alexa / Alexa), In-App Agentic Browser, Accessibility + Vision screen automation, direct connectors (Supabase, ChatGPT, Claude, GitHub, Webhooks), Telecom calling, AI Call Receptionist, and encrypted Keystore storage.",
   "requestFramePermissions": [],
   "majorCapabilities": []
 }

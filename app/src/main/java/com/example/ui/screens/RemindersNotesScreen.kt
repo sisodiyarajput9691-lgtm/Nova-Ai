@@ -114,7 +114,7 @@ fun RemindersNotesScreen(
                     )
                 }
                 OutlinedButton(
-                    onClick = { onTriggerSystemAlarm(7, 0, "NEHA Morning Alarm") },
+                    onClick = { onTriggerSystemAlarm(7, 0, "Alexa Morning Alarm") },
                     modifier = Modifier.testTag("quick_alarm_intent_button")
                 ) {
                     Icon(Icons.Default.Alarm, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -218,7 +218,7 @@ fun RemindersNotesScreen(
                     NovaEmptyState(
                         icon = Icons.Default.NoteAlt,
                         title = "No daily notes saved",
-                        subtitle = "Tap + to jot down personal notes or tell NEHA \"Note likho...\""
+                        subtitle = "Tap + to jot down personal notes or tell Alexa \"Note likho...\""
                     )
                 } else {
                     LazyColumn(
@@ -358,7 +358,7 @@ private fun ReminderEditorDialog(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("What should NEHA remind you?") },
+                    label = { Text("What should Alexa remind you?") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()

@@ -146,9 +146,9 @@ fun ReactiveVoiceOrb(
     val actionDesc = when (phase) {
         VoicePhase.LISTENING -> "Listening. Tap to stop."
         VoicePhase.PROCESSING -> "Processing your request."
-        VoicePhase.SPEAKING -> "Neha is speaking. Tap to interrupt."
+        VoicePhase.SPEAKING -> "Alexa is speaking. Tap to interrupt."
         VoicePhase.ERROR -> "Voice error. Tap to retry."
-        VoicePhase.IDLE -> "Tap to speak with Neha."
+        VoicePhase.IDLE -> "Tap to speak with Alexa."
     }
 
     Box(

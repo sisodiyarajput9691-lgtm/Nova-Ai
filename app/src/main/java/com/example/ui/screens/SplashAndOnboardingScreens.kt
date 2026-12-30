@@ -121,13 +121,13 @@ fun SplashScreen(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_nova_icon_clean),
-                    contentDescription = "Neha emblem",
+                    contentDescription = "Alexa emblem",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
             }
             Text(
-                text = "Neha",
+                text = "Alexa",
                 style = MaterialTheme.typography.displaySmall,
                 color = MaterialTheme.colorScheme.onBackground
             )
@@ -157,9 +157,9 @@ fun OnboardingScreen(
         OnboardingPage(
             icon = Icons.Default.Mic,
             badge = "DUAL OFFLINE WAKE WORD",
-            title = "Wake NEHA with \"Hey Neha\" or \"Neha\"",
+            title = "Wake Alexa with \"Hey Alexa\" or \"Neha\"",
             description = "One unified offline Sherpa-ONNX listener runs locally in a persistent microphone foreground service and launches Gemini Live only after waking.",
-            example = "\"Neha, Instagram kholo\" • \"Hey Neha, volume 50 percent kar do\""
+            example = "\"Neha, Instagram kholo\" • \"Hey Alexa, volume 50 percent kar do\""
         ),
         OnboardingPage(
             icon = Icons.Default.SettingsApplications,
@@ -199,7 +199,7 @@ fun OnboardingScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Neha",
+                    text = "Alexa",
                     style = MaterialTheme.typography.titleLarge,
                     color = ElectricCyan
                 )
@@ -217,7 +217,7 @@ fun OnboardingScreen(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_nova_hero_banner_1796811436330),
-                    contentDescription = "Neha acoustic banner",
+                    contentDescription = "Alexa acoustic banner",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -348,7 +348,7 @@ fun PermissionSetupScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "NEHA Permissions Dashboard",
+                text = "Alexa Permissions Dashboard",
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onBackground
             )
@@ -361,7 +361,7 @@ fun PermissionSetupScreen(
             PermissionItemCard(
                 icon = Icons.Default.Mic,
                 title = "Microphone",
-                description = "Required for offline \"Hey Neha\" / \"Neha\" wake-word detection and Gemini Live voice conversation.",
+                description = "Required for offline \"Hey Alexa\" / \"Neha\" wake-word detection and Gemini Live voice conversation.",
                 granted = permissions.microphoneGranted,
                 buttonLabel = "Grant Mic",
                 testTag = "grant_mic_button",
@@ -371,7 +371,7 @@ fun PermissionSetupScreen(
             PermissionItemCard(
                 icon = Icons.Default.Contacts,
                 title = "Contacts",
-                description = "Lets NEHA find saved contact numbers when you say \"mummy ko call lagao\" and detect ambiguous matches.",
+                description = "Lets Alexa find saved contact numbers when you say \"mummy ko call lagao\" and detect ambiguous matches.",
                 granted = permissions.contactsGranted,
                 buttonLabel = "Grant Contacts",
                 testTag = "grant_contacts_button",
@@ -440,7 +440,7 @@ fun PermissionSetupScreen(
             PermissionItemCard(
                 icon = Icons.Default.NotificationsActive,
                 title = "Notification Listener",
-                description = "Lets NEHA read authorized notifications when you ask \"aaj ke notifications padho\".",
+                description = "Lets Alexa read authorized notifications when you ask \"aaj ke notifications padho\".",
                 granted = permissions.notificationListenerEnabled,
                 buttonLabel = "Enable Access",
                 testTag = "grant_notif_listener_button",
@@ -450,7 +450,7 @@ fun PermissionSetupScreen(
             PermissionItemCard(
                 icon = Icons.Default.DoNotDisturb,
                 title = "Do Not Disturb Policy (Silent Mode)",
-                description = "Allows NEHA to switch the phone to Silent mode or adjust ringtone to 0% on Android 15.",
+                description = "Allows Alexa to switch the phone to Silent mode or adjust ringtone to 0% on Android 15.",
                 granted = permissions.dndAccessGranted,
                 buttonLabel = "Allow DND",
                 testTag = "grant_dnd_button",
@@ -460,7 +460,7 @@ fun PermissionSetupScreen(
             PermissionItemCard(
                 icon = Icons.Default.BatteryChargingFull,
                 title = "Battery Optimization Exemption",
-                description = "Reduces the chance of Vivo T2x / Funtouch OS stopping NEHA's offline wake-word service when the screen turns off.",
+                description = "Reduces the chance of Vivo T2x / Funtouch OS stopping Alexa's offline wake-word service when the screen turns off.",
                 granted = permissions.ignoringBatteryOptimizations,
                 buttonLabel = "Set Unrestricted",
                 testTag = "grant_battery_button",
@@ -496,7 +496,7 @@ fun PermissionSetupScreen(
                 Button(
                     onClick = onContinue,
                     modifier = Modifier.weight(1.4f).height(50.dp).testTag("permissions_continue_button")
-                ) { Text("Enter Neha") }
+                ) { Text("Enter Alexa") }
             }
         }
     }

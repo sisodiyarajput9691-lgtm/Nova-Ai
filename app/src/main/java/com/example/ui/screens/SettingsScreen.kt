@@ -59,6 +59,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.data.local.ConnectorKeyPreviews
+import com.example.data.local.VaultSecretKey
 import com.example.ai.GeminiConnectionStatus
 import com.example.data.local.AiModelTier
 import com.example.data.local.LanguageMode
@@ -89,6 +91,11 @@ fun SettingsScreen(
     geminiStatus: GeminiConnectionStatus,
     apiKeyPreview: String,
     availableGeminiModels: List<String>,
+    connectorPreviews: ConnectorKeyPreviews = ConnectorKeyPreviews(),
+    connectorStatusMap: Map<String, String> = emptyMap(),
+    onSaveConnectorSecret: (VaultSecretKey, String) -> Unit = { _, _ -> },
+    onClearConnectorSecret: (VaultSecretKey) -> Unit = {},
+    onTestConnector: (String) -> Unit = {},
     availableVoices: List<TtsVoiceOption>,
     onSaveApiKey: (String) -> Unit,
     onClearApiKey: () -> Unit,
@@ -141,8 +148,8 @@ fun SettingsScreen(
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onBackground)
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Neha Settings & Diagnostics", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onBackground)
-                    Text("Direct Gemini API, wake word, Telecom, and Vivo T2x 5G guidance", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Alexa Settings & Diagnostics", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onBackground)
+                    Text("Direct Gemini API, Connectors, wake word, Telecom & Vivo setup", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -312,12 +319,23 @@ fun SettingsScreen(
             }
         }
 
+        // Connected Services Vault (Supabase, ChatGPT, Claude, GitHub, Universal Webhook)
+        item {
+            ConnectedServicesCard(
+                previews = connectorPreviews,
+                statusMap = connectorStatusMap,
+                onSaveSecret = onSaveConnectorSecret,
+                onClearSecret = onClearConnectorSecret,
+                onTestConnector = onTestConnector,
+            )
+        }
+
         // Offline Dual Wake-Word Tuning
         item {
             NovaSurfaceCard(borderColor = PrecisionEmerald.copy(alpha = 0.45f), modifier = Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Default.GraphicEq, contentDescription = null, tint = PrecisionEmerald)
-                    Text("Offline Wake Word (\"Hey Neha\" & \"Neha\")", style = MaterialTheme.typography.titleMedium)
+                    Text("Offline Wake Word (\"Hey Alexa\" & \"Alexa\")", style = MaterialTheme.typography.titleMedium)
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
@@ -329,14 +347,14 @@ fun SettingsScreen(
                 var heyNehaSlider by remember(preferences.heyNehaThreshold) { androidx.compose.runtime.mutableFloatStateOf(preferences.heyNehaThreshold) }
                 var nehaSlider by remember(preferences.nehaThreshold) { androidx.compose.runtime.mutableFloatStateOf(preferences.nehaThreshold) }
                 var boostSlider by remember(preferences.wakeBoostScore) { androidx.compose.runtime.mutableFloatStateOf(preferences.wakeBoostScore) }
-                Text(String.format(Locale.US, "\"Hey Neha\" threshold: %.2f", heyNehaSlider), style = MaterialTheme.typography.labelLarge)
+                Text(String.format(Locale.US, "\"Hey Alexa\" threshold: %.2f", heyNehaSlider), style = MaterialTheme.typography.labelLarge)
                 Slider(
                     value = heyNehaSlider,
                     onValueChange = { heyNehaSlider = it },
                     onValueChangeFinished = { onWakeSensitivityChange(heyNehaSlider, nehaSlider, boostSlider) },
                     valueRange = 0.10f..0.55f,
                 )
-                Text(String.format(Locale.US, "\"Neha\" threshold (stricter): %.2f", nehaSlider), style = MaterialTheme.typography.labelLarge)
+                Text(String.format(Locale.US, "\"Alexa\" threshold (stricter): %.2f", nehaSlider), style = MaterialTheme.typography.labelLarge)
                 Slider(
                     value = nehaSlider,
                     onValueChange = { nehaSlider = it },
@@ -364,7 +382,7 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("Open Neha screen on outside wake", style = MaterialTheme.typography.bodyMedium)
+                        Text("Open Alexa screen on outside wake", style = MaterialTheme.typography.bodyMedium)
                         Text(
                             if (permissions.overlayGranted) "Overlay / pop-up allowed" else "Allow overlay/pop-up in Vivo App Info for best results",
                             style = MaterialTheme.typography.labelSmall,
@@ -427,7 +445,7 @@ fun SettingsScreen(
 
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    "Note: Android 15 non-root blocks direct cellular line audio injection, so Neha talks via speakerphone (best in a quiet room). Keep Neha Standby ON with saved Gemini API key + Phone permissions (or Default Dialer).",
+                    "Note: Android 15 non-root blocks direct cellular line audio injection, so Alexa talks via speakerphone (best in a quiet room). Keep Alexa Standby ON with saved Gemini API key + Phone permissions (or Default Dialer).",
                     style = MaterialTheme.typography.bodySmall,
                     color = SignalAmber,
                 )
@@ -464,7 +482,7 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = ownerNameDraft,
                     onValueChange = { ownerNameDraft = it },
-                    label = { Text("Your name (Neha introduces herself as your AI)") },
+                    label = { Text("Your name (Alexa introduces herself as your AI)") },
                     placeholder = { Text("e.g. Rahul") },
                     singleLine = true,
                     trailingIcon = {
@@ -664,9 +682,9 @@ fun SettingsScreen(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "• Battery settings: Set Neha to Unrestricted / Allow high background power usage, enable Autostart if shown, and lock Neha in Recents.\n" +
+                    text = "• Battery settings: Set Alexa to Unrestricted / Allow high background power usage, enable Autostart if shown, and lock Alexa in Recents.\n" +
                         "• Background app launch (Vivo): In App Info → Permissions → Display pop-up windows while running in the background, set Allow so voice commands can open apps from the home screen.\n" +
-                        "• Screen-off listening: Works only while Android/Vivo keeps the microphone Foreground Service alive. Not possible when powered off; after reboot, tap Neha's notification to resume.\n" +
+                        "• Screen-off listening: Works only while Android/Vivo keeps the microphone Foreground Service alive. Not possible when powered off; after reboot, tap Alexa's notification to resume.\n" +
                         "• Android 13–15 restricted settings: For sideloaded Accessibility Service, open App Info → ⋮ → Allow restricted settings first.\n" +
                         "• AI Call Conversation: Experimental speakerphone route; Android blocks third-party apps from direct internal cellular downlink audio capture.",
                     style = MaterialTheme.typography.bodySmall,
@@ -751,6 +769,135 @@ fun SettingsScreen(
                     OutlinedButton(onClick = onOpenAppSettings) { Text("Android App Info") }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ConnectedServicesCard(
+    previews: ConnectorKeyPreviews,
+    statusMap: Map<String, String>,
+    onSaveSecret: (VaultSecretKey, String) -> Unit,
+    onClearSecret: (VaultSecretKey) -> Unit,
+    onTestConnector: (String) -> Unit,
+) {
+    NovaSurfaceCard(borderColor = NeuralIndigo.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Default.Security, contentDescription = null, tint = NeuralIndigo)
+            Text("Connected Services (Optional — All Encrypted)", style = MaterialTheme.typography.titleMedium)
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            "Add keys anytime for instant direct access (no browser needed). Leave blank and Alexa automatically uses the built-in Agent Browser instead.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+        ConnectorInputRow("Supabase Project URL", "https://xyz.supabase.co", previews.supabaseUrl, false) {
+            onSaveSecret(VaultSecretKey.SUPABASE_URL, it)
+        }
+        ConnectorInputRow("Supabase API Key (Anon/Service)", "eyJ...", previews.supabaseKey, true) {
+            onSaveSecret(VaultSecretKey.SUPABASE_KEY, it)
+        }
+        ConnectorInputRow("Supabase Access Token (SQL)", "sbp_...", previews.supabasePat, true) {
+            onSaveSecret(VaultSecretKey.SUPABASE_PAT, it)
+        }
+        ConnectorActionBar("supabase", statusMap["supabase"], onTestConnector) {
+            onClearSecret(VaultSecretKey.SUPABASE_URL)
+            onClearSecret(VaultSecretKey.SUPABASE_KEY)
+            onClearSecret(VaultSecretKey.SUPABASE_PAT)
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        ConnectorInputRow("OpenAI API Key (ChatGPT)", "sk-...", previews.openAiKey, true) {
+            onSaveSecret(VaultSecretKey.OPENAI_API_KEY, it)
+        }
+        ConnectorActionBar("openai", statusMap["openai"], onTestConnector) { onClearSecret(VaultSecretKey.OPENAI_API_KEY) }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        ConnectorInputRow("Anthropic API Key (Claude)", "sk-ant-...", previews.anthropicKey, true) {
+            onSaveSecret(VaultSecretKey.ANTHROPIC_API_KEY, it)
+        }
+        ConnectorActionBar("claude", statusMap["claude"], onTestConnector) { onClearSecret(VaultSecretKey.ANTHROPIC_API_KEY) }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        ConnectorInputRow("GitHub Personal Access Token", "ghp_... or github_pat_...", previews.githubToken, true) {
+            onSaveSecret(VaultSecretKey.GITHUB_TOKEN, it)
+        }
+        ConnectorActionBar("github", statusMap["github"], onTestConnector) { onClearSecret(VaultSecretKey.GITHUB_TOKEN) }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        ConnectorInputRow("Custom Webhook (n8n/Zapier/Apps Script)", "https://...", previews.webhookUrl, false) {
+            onSaveSecret(VaultSecretKey.CUSTOM_WEBHOOK_URL, it)
+        }
+        ConnectorActionBar("webhook", statusMap["webhook"], onTestConnector) { onClearSecret(VaultSecretKey.CUSTOM_WEBHOOK_URL) }
+    }
+}
+
+@Composable
+private fun ConnectorInputRow(
+    label: String,
+    placeholder: String,
+    savedPreview: String,
+    isSecret: Boolean,
+    onSave: (String) -> Unit,
+) {
+    var draft by remember { mutableStateOf("") }
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+        if (savedPreview.isNotBlank()) {
+            Text(
+                text = "Saved: $savedPreview",
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                color = PrecisionEmerald,
+            )
+        }
+        OutlinedTextField(
+            value = draft,
+            onValueChange = { draft = it },
+            label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+            placeholder = { Text(placeholder) },
+            singleLine = true,
+            visualTransformation = if (isSecret) PasswordVisualTransformation() else VisualTransformation.None,
+            trailingIcon = {
+                TextButton(
+                    onClick = {
+                        if (draft.isNotBlank()) {
+                            onSave(draft.trim())
+                            draft = ""
+                        }
+                    },
+                    enabled = draft.isNotBlank(),
+                ) { Text("Save") }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun ConnectorActionBar(
+    serviceId: String,
+    status: String?,
+    onTest: (String) -> Unit,
+    onClear: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { onTest(serviceId) }) {
+                Text("Test ${serviceId.replaceFirstChar { it.uppercase() }}", style = MaterialTheme.typography.labelSmall)
+            }
+            TextButton(onClick = onClear) {
+                Text("Clear", color = AlertCoral, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+        if (!status.isNullOrBlank()) {
+            Text(
+                text = status,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (status.startsWith("✓")) PrecisionEmerald else SignalAmber,
+                modifier = Modifier.padding(top = 2.dp),
+            )
         }
     }
 }

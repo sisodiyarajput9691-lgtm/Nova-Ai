@@ -406,7 +406,7 @@ object TaskPlanner {
 
     fun stripWakePrefix(raw: String): String {
         return raw
-            .replace(Regex("(?i)^(hey\\s+neha|hey\\s+nya|henya|hanya|neha|hey\\s+nova|nova|हे\\s+नेहा|है\\s+नेहा|हेन्या|नेहा)[,\\s:।]+"), "")
+            .replace(Regex("(?i)^(hey\\s+alexa|alexa|hey\\s+neha|hey\\s+nya|henya|hanya|neha|hey\\s+nova|nova|हे\\s+एलेक्सा|एलेक्सा|हे\\s+नेहा|है\\s+नेहा|हेन्या|नेहा)[,\\s:।]+"), "")
             .trim()
     }
 

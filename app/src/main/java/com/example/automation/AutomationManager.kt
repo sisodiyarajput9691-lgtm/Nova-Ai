@@ -83,7 +83,7 @@ class AutomationManager(
             NovaActionType.SET_ALARM -> {
                 val h = if (action.hour in 0..23) action.hour else 7
                 val m = if (action.minute in 0..59) action.minute else 0
-                deviceControlManager.setSystemAlarm(h, m, action.target.ifBlank { "Neha Alarm" })
+                deviceControlManager.setSystemAlarm(h, m, action.target.ifBlank { "Alexa Alarm" })
             }
 
             NovaActionType.CALL_CONTACT -> {
@@ -129,35 +129,35 @@ class AutomationManager(
 
             NovaActionType.SCROLL_SCREEN -> {
                 val a11y = NovaAccessibilityService.instance
-                    ?: return ExecutionResult(ActionVerificationStatus.AWAITING_PERMISSION, "Enable NEHA Phone Control Accessibility first.", permissionAction = "ACCESSIBILITY")
+                    ?: return ExecutionResult(ActionVerificationStatus.AWAITING_PERMISSION, "Enable Alexa Phone Control Accessibility first.", permissionAction = "ACCESSIBILITY")
                 val ok = a11y.scroll(action.target.ifBlank { "down" })
                 ExecutionResult(if (ok) ActionVerificationStatus.COMPLETED else ActionVerificationStatus.FAILED, if (ok) "Scrolled ${action.target}." else "Scroll failed.")
             }
 
             NovaActionType.TAP_ELEMENT -> {
                 val a11y = NovaAccessibilityService.instance
-                    ?: return ExecutionResult(ActionVerificationStatus.AWAITING_PERMISSION, "Enable NEHA Phone Control Accessibility first.", permissionAction = "ACCESSIBILITY")
+                    ?: return ExecutionResult(ActionVerificationStatus.AWAITING_PERMISSION, "Enable Alexa Phone Control Accessibility first.", permissionAction = "ACCESSIBILITY")
                 val ok = a11y.clickElementByText(action.target)
                 ExecutionResult(if (ok) ActionVerificationStatus.COMPLETED else ActionVerificationStatus.FAILED, if (ok) "Tapped ${action.target}." else "Element not found.")
             }
 
             NovaActionType.TYPE_TEXT -> {
                 val a11y = NovaAccessibilityService.instance
-                    ?: return ExecutionResult(ActionVerificationStatus.AWAITING_PERMISSION, "Enable NEHA Phone Control Accessibility first.", permissionAction = "ACCESSIBILITY")
+                    ?: return ExecutionResult(ActionVerificationStatus.AWAITING_PERMISSION, "Enable Alexa Phone Control Accessibility first.", permissionAction = "ACCESSIBILITY")
                 val ok = a11y.typeText(action.query, action.target.ifBlank { null })
                 ExecutionResult(if (ok) ActionVerificationStatus.COMPLETED else ActionVerificationStatus.FAILED, if (ok) "Entered text." else "No editable field found.")
             }
 
             NovaActionType.NAV_BACK -> {
                 val a11y = NovaAccessibilityService.instance
-                    ?: return ExecutionResult(ActionVerificationStatus.AWAITING_PERMISSION, "Enable NEHA Phone Control Accessibility first.", permissionAction = "ACCESSIBILITY")
+                    ?: return ExecutionResult(ActionVerificationStatus.AWAITING_PERMISSION, "Enable Alexa Phone Control Accessibility first.", permissionAction = "ACCESSIBILITY")
                 val ok = a11y.performGlobal("back")
                 ExecutionResult(if (ok) ActionVerificationStatus.COMPLETED else ActionVerificationStatus.FAILED, if (ok) "Navigated back." else "Back failed.")
             }
 
             NovaActionType.NAV_HOME -> {
                 val a11y = NovaAccessibilityService.instance
-                    ?: return ExecutionResult(ActionVerificationStatus.AWAITING_PERMISSION, "Enable NEHA Phone Control Accessibility first.", permissionAction = "ACCESSIBILITY")
+                    ?: return ExecutionResult(ActionVerificationStatus.AWAITING_PERMISSION, "Enable Alexa Phone Control Accessibility first.", permissionAction = "ACCESSIBILITY")
                 val ok = a11y.performGlobal("home")
                 ExecutionResult(if (ok) ActionVerificationStatus.COMPLETED else ActionVerificationStatus.FAILED, if (ok) "Navigated home." else "Home failed.")
             }
@@ -199,7 +199,7 @@ class AutomationManager(
                 if (!perms.accessibilityEnabled) {
                     ExecutionResult(
                         status = ActionVerificationStatus.AWAITING_PERMISSION,
-                        message = "NEHA Phone Control Accessibility Service is currently OFF. Enable it in Settings for live screen reading, or attach a screenshot via Photo Picker.",
+                        message = "Alexa Phone Control Accessibility Service is currently OFF. Enable it in Settings for live screen reading, or attach a screenshot via Photo Picker.",
                         permissionAction = "ACCESSIBILITY"
                     )
                 } else {
